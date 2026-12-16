@@ -1,0 +1,40 @@
+[Unit]
+Description=Avenlurio isolated browser slot %i
+Requires=avenlurio-web-egress.service
+After=avenlurio-web-egress.service
+
+[Service]
+Type=simple
+User=ave-browser%i
+Group=ave-browser-egress
+SupplementaryGroups=ave-ipc%i
+ExecStart=/usr/local/lib/avenlurio-web/venv/bin/python /usr/local/lib/avenlurio-web/browser.py %i
+Environment=HOME=/var/cache/avenlurio-browser-%i
+Environment=AVENLURIO_HISTORY_DIR=/var/local/avenlurio-browser-%i
+RuntimeDirectory=avenlurio-browser-%i
+RuntimeDirectoryMode=0711
+CacheDirectory=avenlurio-browser-%i
+CacheDirectoryMode=0700
+Restart=on-failure
+KillMode=mixed
+TimeoutStopSec=30s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ReadWritePaths=/var/local/avenlurio-browser-%i
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+InaccessiblePaths=-/var/lib -/srv -/opt -/etc/avenlurio-web -/etc/letsencrypt -/etc/ssh
+BindReadOnlyPaths=-/usr/local/lib/avenlurio-web/chrome-policies:/etc/opt/chrome/policies/managed
+BindReadOnlyPaths=-/usr/local/lib/avenlurio-web/chrome-external:/usr/share/google-chrome/extensions
+BindReadOnlyPaths=-/usr/local/lib/avenlurio-web/chrome-native:/etc/opt/chrome/native-messaging-hosts
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LimitFSIZE=64M
+# Count Chrome's processes and threads alongside the desktop and audio helpers.
+TasksMax=384
+Slice=avenlurio-browser.slice

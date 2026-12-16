@@ -1,0 +1,30 @@
+[Unit]
+Description=Avenlurio private browser gateway
+After=network-online.target avenlurio-browser@1.service
+Wants=network-online.target avenlurio-browser@1.service
+
+[Service]
+Type=simple
+User=ave-web
+Group=ave-web
+SupplementaryGroups=ave-ipc1
+WorkingDirectory=/usr/local/lib/avenlurio-web
+StateDirectory=avenlurio-web
+StateDirectoryMode=0700
+ExecStart=/usr/local/lib/avenlurio-web/venv/bin/python /usr/local/lib/avenlurio-web/app.py
+Restart=no
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=192M
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="dark">
+  <title>Avenlurio</title>
+  <link rel="stylesheet" href="/static/ave.css">
+  <link rel="modulepreload" id="viewer-module" href="/novnc/core/rfb.js">
+  <script type="module" src="/static/ave.js"></script>
+</head>
+<body>
+  <main class="entrance" id="entrance">
+    <form class="signin" id="signin">
+      <h1>Avenlurio</h1>
+      <label for="password">密码</label>
+      <input type="password" id="password" required maxlength="128" autocomplete="current-password">
+      <label for="login-server">服务器</label>
+      <select id="login-server" aria-describedby="login-server-hint">
+        <option value="">自动选择</option>
+        <option value="de">服务器 1（查询中）</option>
+        <option value="uk">服务器 2（查询中）</option>
+      </select>
+      <p id="login-server-hint">每台服务器各有一个工作区，同一时间由一台设备操作。</p>
+      <label for="login-language" hidden>浏览器语言</label>
+      <select id="login-language" autocomplete="off" hidden>
+        <option value="en-GB" lang="en-GB" selected>English (UK)</option>
+        <option value="zh-CN" lang="zh-CN">简体中文</option>
+      </select>
+      <button class="primary" id="enter" type="submit" disabled>进入</button>
+      <p class="notice" id="login-notice" role="status"></p>
+    </form>
+  </main>
+
+  <main class="entrance" id="workspace-summary" hidden>
+    <section class="signin summary-view" aria-labelledby="summary-title">
+      <h1 id="summary-title">Ave 工作区</h1>
+      <p id="summary-status" role="status">正在读取工作区…</p>
+      <dl id="summary-details" hidden>
+        <dt>标签页</dt>
+        <dd id="summary-tabs"></dd>
+        <dt>当前页面地址</dt>
+        <dd id="summary-page"></dd>
+      </dl>
+      <a class="primary" id="summary-open" href="/">打开工作区</a>
+    </section>
+  </main>
+
+  <main class="workspace" id="workspace" hidden>
+    <header class="toolbar">
+      <div class="identity">
+        <strong>Ave</strong>
+        <button class="server-picker" id="server-switch" type="button" aria-haspopup="dialog" aria-controls="server-dialog">
+          <span class="server-badge" id="node" role="status" aria-live="polite" aria-atomic="true">正在连接服务器</span>
+        </button>
+        <button class="restore-window" id="restore-window" type="button" title="显示远程浏览器窗口" disabled>
+          恢复窗口<span class="tab-count" id="tab-count" aria-hidden="true" hidden></span>
+        </button>
+      </div>
+      <form class="address" id="address">
+        <input id="url" type="text" aria-label="输入网址或搜索" placeholder="输入网址或搜索"
+               required maxlength="4096" inputmode="search" autocomplete="off" spellcheck="false">
+        <button class="primary" type="submit">打开</button>
+      </form>
+      <button id="toolbar-tools" class="tools-toggle" type="button" aria-expanded="false" aria-controls="toolbar-actions">工具</button>
+      <div class="actions" id="toolbar-actions">
+        <button id="ime" type="button" aria-label="简体拼音" aria-pressed="false" disabled>拼音</button>
+        <button id="text-button" type="button">输入文字</button>
+        <button id="video-mode" type="button" aria-pressed="false" disabled>视频模式</button>
+        <button id="sound" type="button" aria-pressed="false" disabled>开启声音</button>
+        <button id="microphone" type="button" aria-pressed="false" disabled>开启麦克风</button>
+        <button id="data-button" type="button" aria-haspopup="dialog" aria-controls="data-dialog" disabled>管理数据</button>
+        <button id="logout" type="button" title="退出当前设备，保留服务器工作区">退出</button>
+      </div>
+    </header>
+    <audio id="remote-audio" hidden></audio>
+    <div class="view">
+      <div class="display" id="display" aria-label="远程浏览器"></div>
+      <div class="connection" id="connection" role="status">
+        <p id="connection-status">正在连接浏览器…</p>
+        <button id="retry" type="button" hidden>重新连接</button>
+      </div>
+      <p class="page-notice" id="page-notice" role="status" hidden></p>
+    </div>
+  </main>
+
+  <dialog id="server-dialog" aria-labelledby="server-title" aria-describedby="server-hint">
+    <h2 id="server-title">切换服务器</h2>
+    <p id="display-latency" hidden></p>
+    <p id="server-hint">每台服务器有自己的共享工作区。如果这台服务器尚未有工作区，会尝试打开当前网页。</p>
+    <div class="server-options">
+      <button type="button" data-node="de" aria-pressed="false">
+        服务器 1 <span class="server-availability" data-state="checking">查询中</span>
+      </button>
+      <button type="button" data-node="uk" aria-pressed="false">
+        服务器 2 <span class="server-availability" data-state="checking">查询中</span>
+      </button>
+      <button type="button" data-node="" aria-pressed="false">自动选择</button>
+    </div>
+    <form method="dialog" class="dialog-actions">
+      <button>取消</button>
+    </form>
+  </dialog>
+
+  <dialog id="data-dialog" aria-labelledby="data-title">
+    <h2 id="data-title">管理数据</h2>
+    <section class="data-section" aria-labelledby="downloads-title">
+      <div class="data-section-heading">
+        <h3 id="downloads-title">下载文件</h3>
+        <button id="downloads-clear" type="button" disabled>清空下载</button>
+      </div>
+      <ul id="files" class="data-entries"></ul>
+      <p id="downloads-status" class="data-status" role="status"></p>
+    </section>
+    <section class="data-section" aria-labelledby="history-title">
+      <div class="data-section-heading">
+        <h3 id="history-title">浏览历史</h3>
+        <button id="history-clear" type="button" disabled>清空浏览历史</button>
+      </div>
+      <ul id="history-entries" class="data-entries"></ul>
+      <p id="history-status" class="data-status" role="status"></p>
+      <button id="history-more" type="button" hidden>加载更多</button>
+    </section>
+    <form method="dialog" class="dialog-actions">
+      <button id="clear-workspace" type="button">清空整个工作区</button>
+      <button autofocus>关闭</button>
+    </form>
+  </dialog>
+
+  <dialog id="text-dialog" aria-labelledby="text-label">
+    <form id="text-form">
+      <label id="text-label" for="text">输入文字</label>
+      <input id="text" type="text" maxlength="2000" autocomplete="off" required>
+      <div class="dialog-actions">
+        <button id="cancel-text" type="button">取消</button>
+        <button type="submit" value="enter">输入并回车</button>
+        <button class="primary" type="submit" value="text">输入</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

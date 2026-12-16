@@ -1,0 +1,9 @@
+[Unit]
+Description=Resource limit for Avenlurio browser sessions
+
+[Slice]
+CPUQuota=125%
+CPUQuotaPeriodSec=25ms
+MemoryHigh=850M
+MemoryMax=950M
+MemorySwapMax=200M

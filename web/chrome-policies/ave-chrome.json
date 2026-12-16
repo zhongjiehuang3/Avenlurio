@@ -1,0 +1,9 @@
+{
+  "BrowserSignin": 0,
+  "BackgroundModeEnabled": false,
+  "NetworkPredictionOptions": 2,
+  "SavingBrowserHistoryDisabled": true,
+  "DiskCacheSize": 67108864,
+  "HighEfficiencyModeEnabled": true,
+  "MemorySaverModeSavings": 2
+}

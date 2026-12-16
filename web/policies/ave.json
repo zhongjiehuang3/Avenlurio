@@ -1,0 +1,10 @@
+{
+  "URLBlocklist": ["*"],
+  "URLAllowlist": ["http://*", "https://*", "about:blank"],
+  "AllowFileSelectionDialogs": false,
+  "BrowserGuestModeEnabled": false,
+  "BrowserAddPersonEnabled": false,
+  "PasswordManagerEnabled": false,
+  "PrintingEnabled": false,
+  "QuicAllowed": true
+}

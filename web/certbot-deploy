@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+case "${RENEWED_LINEAGE:-}" in
+    /etc/letsencrypt/live/avenlurio.zhongjiehuang.com|/etc/letsencrypt/live/ave[12].zhongjiehuang.com) ;;
+    *) exit 0 ;;
+esac
+if systemctl is-active --quiet nginx.service; then
+    systemctl reload nginx.service
+elif systemctl is-active --quiet codex-lab-nginx.service; then
+    systemctl reload codex-lab-nginx.service
+fi

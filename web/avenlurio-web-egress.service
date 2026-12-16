@@ -1,0 +1,10 @@
+[Unit]
+Description=Avenlurio browser egress restrictions
+After=network-pre.target nftables.service
+Before=avenlurio-browser@1.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/avenlurio-web/egress.nft
+ExecStop=-/usr/sbin/nft delete table inet avenlurio_web
