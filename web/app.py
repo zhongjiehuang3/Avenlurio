@@ -60,8 +60,8 @@ ROUTES = {"status": "GET", "view-status": "GET", "resume-chrome": "POST", "curre
           "input-method": "POST", "stop": "POST", "history": "POST", "delete-history": "POST", "restore-window": "POST",
           "summary": "GET", "delete-downloads": "POST", "clear-workspace": "POST",
           **dict.fromkeys(STREAMS, "GET")}
-UNAVAILABLE = "服务器均不可用"
-BUSY = "当前没有空闲工作区，请手动选择服务器。"
+UNAVAILABLE = "All servers are unavailable"
+BUSY = "No workspaces are free. Select a server manually."
 TRANSPORT_ERRORS = (ClientError, OSError, asyncio.TimeoutError)
 
 
@@ -438,8 +438,8 @@ class Gateway:
                                      language=options.language)
 
     def server_error(self, node, status=503):
-        label = f"服务器 {SERVER_IDS[node]}"
-        message = "正在使用，请等当前设备退出或断开后重试。" if status == 409 else "暂不可用"
+        label = f"Server {SERVER_IDS[node]}"
+        message = "is in use. Try again after the other device signs out or disconnects." if status == 409 else "is temporarily unavailable."
         return web.json_response({"error": f"{label} {message}"}, status=status)
 
     async def resume_workspace(self, session, preferred, options, *, state=None, view=False):
@@ -524,7 +524,7 @@ class Gateway:
         pending = self.checking.total()
         source_attempts = self.checking[ip] + sum(source == ip for source, _ in self.failures)
         if pending >= 2 or len(self.failures) + pending >= 20 or source_attempts >= 5:
-            return web.json_response({"error": "尝试过于频繁，请稍后再试。"}, status=429,
+            return web.json_response({"error": "Too many attempts. Wait and try again."}, status=429,
                                      headers={"Retry-After": "60"})
         self.checking[ip] += 1
         try:
@@ -538,7 +538,7 @@ class Gateway:
                 del self.checking[ip]
         if not verified:
             self.failures.append((ip, time.monotonic()))
-            return web.json_response({"error": "密码错误"}, status=401)
+            return web.json_response({"error": "Incorrect password"}, status=401)
         options = BrowserOptions.for_client(request, language)
         current = self.saved_session(request)
         candidates = (preferred,) if preferred else NODES
@@ -677,7 +677,7 @@ class Gateway:
         return isinstance(data, dict) and type(data.get("server")) is int and data["server"] == SERVER_IDS[node]
 
     def server_changed(self):
-        return web.json_response({"error": "服务器已切换，请刷新后再操作。"}, status=409)
+        return web.json_response({"error": "The server has changed. Reload before continuing."}, status=409)
 
     async def forward(self, request, sid, node, slot, action, device=None):
         method = ROUTES.get(action, "GET" if ID.fullmatch(action) else None)

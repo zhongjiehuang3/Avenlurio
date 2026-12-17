@@ -1,6 +1,9 @@
+import { t, browserLanguage, initialiseLanguage, changeLanguage, serverMessage } from "./language.js";
 import { RemoteAudio } from "./audio.js";
 import { RemoteMicrophone } from "./microphone.js";
 import { normalPixels, reducedPixels, watchDisplay, watchVideo } from "./stream.js";
+
+initialiseLanguage();
 
 const byId = (id) => document.getElementById(id);
 const entrance = byId("entrance");
@@ -32,11 +35,11 @@ const serverIds = { de: 1, uk: 2 };
 const availabilityUrl = "/api/server-availability";
 const availabilityInterval = 5000;
 const availabilityLabels = {
-  idle: "空闲",
-  busy: "正在使用",
-  unavailable: "不可用",
-  checking: "查询中",
-  unknown: "状态未知",
+  idle: "Available",
+  busy: "In use",
+  unavailable: "Unavailable",
+  checking: "Checking",
+  unknown: "Unknown status",
 };
 const reconnectDelays = [300, 750, 1600, 3000, 5000, 7500];
 const directConnectTimeout = 6500;
@@ -74,17 +77,17 @@ let availabilityTimer;
 let availabilityRequest;
 let availabilityUpdatedAt = -Infinity;
 const composing = new Set();
-const audioRetryNotice = "声音连接中断，正在重新连接…";
-const videoRetryNotice = "视频传输中断，正在恢复普通模式。";
+const audioRetryNotice = () => t("Audio disconnected. Reconnecting…");
+const videoRetryNotice = () => t("Video interrupted. Returning to standard mode.");
 const audio = new RemoteAudio(audioElement, () => socketUrl("audio"), (reason) => {
   clearTimeout(audioStableTimer);
   if (reason) {
     setSound(false);
-    showNotice(reason === "blocked" ? "请点「开启声音」以恢复播放。" : "当前浏览器无法播放 Ave 声音。");
+    showNotice(reason === "blocked" ? t("Select “Enable audio” to resume playback.") : t("This browser cannot play Ave audio."));
     return;
   }
   if (!connected || !soundWanted) return;
-  showNotice(audioRetryNotice);
+  showNotice(audioRetryNotice());
   const delay = Math.min(650 * 2 ** audioRetries, 8000);
   audioRetries = Math.min(audioRetries + 1, 4);
   audioRetryTimer = setTimeout(() => {
@@ -95,8 +98,8 @@ if (microphoneButton && toolsButton) toolsButton.before(microphoneButton);
 
 function renderMicrophone(state) {
   if (!microphoneButton) return;
-  const action = { off: "开启麦克风", starting: "取消开启麦克风", retrying: "取消麦克风重连", active: "关闭麦克风" }[state];
-  microphoneButton.textContent = { starting: "开启中", retrying: "重连中" }[state] ?? "麦克风";
+  const action = { off: t("Enable microphone"), starting: t("Cancel microphone setup"), retrying: t("Cancel microphone reconnection"), active: t("Mute microphone") }[state];
+  microphoneButton.textContent = { starting: t("Starting"), retrying: t("Reconnecting") }[state] ?? t("Microphone");
   microphoneButton.setAttribute("aria-label", action);
   microphoneButton.setAttribute("aria-pressed", String(state === "active"));
   microphoneButton.title = action;
@@ -105,7 +108,7 @@ function renderMicrophone(state) {
 renderMicrophone("off");
 const microphone = new RemoteMicrophone(() => socketUrl("microphone"), renderMicrophone, showNotice);
 audioElement.addEventListener("playing", () => {
-  if (byId("page-notice").textContent === audioRetryNotice) showNotice("");
+  if (byId("page-notice").textContent === audioRetryNotice()) showNotice("");
   clearTimeout(audioStableTimer);
   audioStableTimer = setTimeout(() => { audioRetries = 0; }, 4000);
 });
@@ -186,7 +189,7 @@ async function request(path, data, signal) {
   const json = response.headers.get("content-type")?.startsWith("application/json")
     ? await response.json() : {};
   if (!response.ok) {
-    const error = new Error(json.error || (response.status >= 500 ? "服务器均不可用" : "操作未完成"));
+    const error = new Error(serverMessage(json.error) || (response.status >= 500 ? t("All servers are unavailable") : t("The operation could not be completed")));
     error.status = response.status;
     throw error;
   }
@@ -217,12 +220,12 @@ function showServerAvailability(servers, fallback = "unknown") {
   for (const [node, id] of Object.entries(serverIds)) {
     const reported = servers?.[node];
     const state = Object.hasOwn(availabilityLabels, reported) ? reported : fallback;
-    const label = availabilityLabels[state];
+    const label = t(availabilityLabels[state]);
     const option = loginServer?.querySelector(`option[value="${node}"]`);
-    const optionText = `服务器 ${id}（${label}）`;
+    const optionText = t("Server {0} ({1})", id, label);
     if (option && option.textContent !== optionText) option.textContent = optionText;
     const detail = serverDialog?.querySelector(`[data-node="${node}"] .server-availability`);
-    if (detail && detail.dataset.state !== state) {
+    if (detail && (detail.dataset.state !== state || detail.textContent !== label)) {
       detail.dataset.state = state;
       detail.textContent = label;
     }
@@ -266,17 +269,17 @@ function renderServer() {
   const badge = byId("node");
   const confirmed = connected && Number.isInteger(serverId);
   const waiting = retryButton.hidden;
-  const compactLabel = confirmed ? `服务器 ${serverId}` : waiting ? "连接中" : "暂不可用";
-  const label = confirmed ? `当前连接${compactLabel}` : waiting ? "正在连接服务器" : "服务器暂不可用";
+  const compactLabel = confirmed ? t("Server {0}", serverId) : waiting ? t("Connecting") : t("Temporarily unavailable");
+  const label = confirmed ? t("Connected to {0}", compactLabel) : waiting ? t("Connecting to server") : t("Server unavailable");
   const visibleLabel = compactViewport.matches ? compactLabel : label;
   if (badge.textContent !== visibleLabel) badge.textContent = visibleLabel;
-  serverSwitch?.setAttribute("aria-label", `切换服务器。${label}`);
+  serverSwitch?.setAttribute("aria-label", t("Switch server. {0}", label));
   if (confirmed) {
     badge.dataset.serverId = String(serverId);
     const route = streamRoute?.kind ?? "gateway";
     badge.dataset.route = route;
-    badge.title = { direct: "画面和语音已直连", relay: "画面和语音使用备用线路",
-      gateway: "画面和语音走统一入口" }[route];
+    badge.title = { direct: t("Direct display and audio connection"), relay: t("Display and audio are using the fallback route"),
+      gateway: t("Display and audio are using the gateway") }[route];
   } else {
     delete badge.dataset.serverId;
     delete badge.dataset.route;
@@ -300,7 +303,7 @@ function setSound(wanted) {
   clearTimeout(audioStableTimer);
   audioRetries = 0;
   soundWanted = wanted;
-  soundButton.textContent = wanted ? "关闭声音" : "开启声音";
+  soundButton.textContent = wanted ? t("Disable audio") : t("Enable audio");
   soundButton.setAttribute("aria-pressed", String(wanted === true));
   if (wanted && connected) audio.start();
   else audio.stop();
@@ -329,7 +332,7 @@ function showTabCount(count = null) {
   if (!restoreWindowButton || !tabCount) return;
   tabCount.hidden = count === null;
   tabCount.textContent = count ?? "";
-  restoreWindowButton.setAttribute("aria-label", count === null ? "恢复窗口" : `恢复窗口，${count} 个标签页`);
+  restoreWindowButton.setAttribute("aria-label", count === null ? t("Restore window") : t("Restore window ({0} tabs)", count));
 }
 
 function connectTabCount() {
@@ -364,10 +367,10 @@ function setConnected(value) {
   renderServer();
   soundButton.disabled = !value;
   videoButton.disabled = !value || !rfb?.videoSupported;
-  videoButton.textContent = videoMode ? "退出视频" : "视频模式";
+  videoButton.textContent = videoMode ? t("Exit video") : t("Video mode");
   videoButton.setAttribute("aria-pressed", String(videoMode));
-  videoButton.title = value && !rfb?.videoSupported ? "当前浏览器无法解码视频画面" :
-    videoMode ? "返回普通网页模式" : "降低画质，优先保持视频流畅";
+  videoButton.title = value && !rfb?.videoSupported ? t("This browser cannot decode the video.") :
+    videoMode ? t("Return to standard browsing mode") : t("Prioritise smooth playback over image quality");
   if (microphoneButton) microphoneButton.disabled = !value;
   imeButton.disabled = !value;
   if (restoreWindowButton) restoreWindowButton.disabled = !value;
@@ -388,19 +391,19 @@ function setConnected(value) {
   }
 }
 
-function scheduleRecovery(message = "浏览连接中断") {
+function scheduleRecovery(message = t("Browser disconnected")) {
   clearTimeout(reconnectTimer);
   if (!active || switching || ending) return;
   const delay = reconnectDelays[retries];
   if (delay !== undefined) retries += 1;
-  showStatus(message.startsWith("服务器") ? message : "连接中断，正在重新连接…", delay === undefined);
+  showStatus(/^(?:Server |All servers|服务器)/.test(message) ? message : t("Disconnected. Reconnecting…"), delay === undefined);
   reconnectTimer = setTimeout(recover, delay ?? 15000);
 }
 
 function fallbackVideo() {
   if (!videoMode) return;
   videoMode = false;
-  showNotice(videoRetryNotice);
+  showNotice(videoRetryNotice());
 }
 
 function displayLost(current) {
@@ -420,7 +423,7 @@ async function connect(session, reuseRoute) {
   if (!active || rfb || connecting || switching) return;
   const attempt = {};
   connecting = attempt;
-  showStatus("正在连接浏览器…");
+  showStatus(t("Connecting to the browser…"));
   try {
     const [{ default: RFB }, route] = await Promise.all([
       import(viewerModule),
@@ -458,7 +461,7 @@ async function connect(session, reuseRoute) {
         current.disconnect();
       }) : watchDisplay(current, display, label, limited);
       showStatus("");
-      if (byId("page-notice").textContent === videoRetryNotice) showNotice("");
+      if (byId("page-notice").textContent === videoRetryNotice()) showNotice("");
       updatePinyin();
       if (soundWanted) audio.start();
       stableTimer = setTimeout(() => { retries = 0; }, 5000);
@@ -467,7 +470,7 @@ async function connect(session, reuseRoute) {
   } catch {
     if (active && connecting === attempt) {
       fallbackVideo();
-      scheduleRecovery("浏览器未能连接");
+      scheduleRecovery(t("Could not connect to the browser"));
     }
   } finally {
     if (connecting === attempt) connecting = undefined;
@@ -518,7 +521,7 @@ function reset(message = "") {
   workspace.hidden = true;
   entrance.hidden = false;
   if (loginServer) loginServer.value = savedServer();
-  if (loginLanguage) loginLanguage.selectedIndex = 0;
+  if (loginLanguage) loginLanguage.value = browserLanguage();
   byId("login-notice").textContent = message;
   byId("password").focus();
   refreshServerAvailability();
@@ -530,7 +533,7 @@ async function recover() {
   const attempt = new AbortController();
   recovering = attempt;
   const deadline = setTimeout(() => attempt.abort(), 55000);
-  showStatus("正在连接浏览器…");
+  showStatus(t("Connecting to the browser…"));
   try {
     const session = await request("/api/recover", {}, attempt.signal);
     if (!active || recovering !== attempt) return;
@@ -538,8 +541,8 @@ async function recover() {
     await connect(session);
   } catch (error) {
     if (!active || recovering !== attempt) return;
-    if (error.status === 401) reset("会话已结束，请重新输入密码。");
-    else scheduleRecovery(error.status ? error.message : "网络连接中断，请重试");
+    if (error.status === 401) reset(t("Your session has ended. Enter your password again."));
+    else scheduleRecovery(error.status ? error.message : t("Network interrupted. Please try again."));
   } finally {
     clearTimeout(deadline);
     if (recovering === attempt) recovering = undefined;
@@ -556,7 +559,7 @@ async function switchServer(node) {
   logoutButton.disabled = true;
   cancelRecovery();
   showNotice("");
-  showStatus(node ? `正在切换到服务器 ${serverIds[node]}…` : "正在应用服务器设置…");
+  showStatus(node ? t("Switching to server {0}…", serverIds[node]) : t("Applying server settings…"));
   let failure;
   try {
     const session = await request("/api/switch", { node: node || null }, AbortSignal.timeout(55000));
@@ -569,11 +572,11 @@ async function switchServer(node) {
     if (changedNode || !connected) closeDisplay();
     setNode(session.node);
     retries = 0;
-    if (session.pageOpened === false) showNotice("刚才的网页暂时未能载入。");
+    if (session.pageOpened === false) showNotice(t("The previous page could not be loaded."));
   } catch (error) {
-    if (error.status === 401) reset("会话已结束，请重新输入密码。");
+    if (error.status === 401) reset(t("Your session has ended. Enter your password again."));
     else {
-      failure = error.status ? error.message : "切换服务器未完成，请重试。";
+      failure = error.status ? error.message : t("Could not switch servers. Please try again.");
       showNotice(failure);
     }
   } finally {
@@ -621,7 +624,7 @@ byId("signin").addEventListener("submit", async (event) => {
   const button = byId("enter");
   const notice = byId("login-notice");
   button.disabled = true;
-  button.textContent = "正在连接…";
+  button.textContent = t("Connecting…");
   notice.textContent = "";
   try {
     const node = loginServer?.value ?? savedServer();
@@ -632,11 +635,11 @@ byId("signin").addEventListener("submit", async (event) => {
     enter(session.node);
     await recover();
   } catch (error) {
-    notice.textContent = error.status ? error.message : "连接服务器超时或中断，请重试。";
+    notice.textContent = error.status ? error.message : t("The connection timed out or was interrupted. Please try again.");
     input.focus();
   } finally {
     button.disabled = false;
-    button.textContent = "进入";
+    button.textContent = t("Sign in");
   }
 });
 
@@ -672,7 +675,7 @@ async function navigate(url) {
     if (active && !switching && rfb === view) await restoreWindow();
   } catch (error) {
     if (active && !switching && rfb === view) {
-      showNotice(error.status ? error.message : "打开网页超时或中断，请重试。");
+      showNotice(error.status ? error.message : t("The page request timed out or was interrupted. Please try again."));
     }
   }
 }
@@ -685,15 +688,15 @@ const shortcutSites = [
   ["Instagram", "https://www.instagram.com/"],
   ["Google", "https://www.google.com/"],
   ["Gmail", "https://mail.google.com/"],
-  ["Google 地图", "https://maps.google.com/"],
-  ["维基百科", "https://www.wikipedia.org/"],
+  ["Google Maps", "https://maps.google.com/"],
+  ["Wikipedia", "https://www.wikipedia.org/"],
 ];
 const quickSites = Object.assign(document.createElement("details"), { id: "quick-sites" });
-const quickSitesSummary = Object.assign(document.createElement("summary"), { textContent: "快捷网址" });
+const quickSitesSummary = Object.assign(document.createElement("summary"), { textContent: t("Quick links") });
 const quickSitesList = document.createElement("ul");
 for (const [name, url] of shortcutSites) {
   const item = document.createElement("li");
-  const button = Object.assign(document.createElement("button"), { type: "button", textContent: name });
+  const button = Object.assign(document.createElement("button"), { type: "button", textContent: t(name) });
   button.addEventListener("click", () => {
     quickSites.open = false;
     byId("url").value = url;
@@ -745,7 +748,7 @@ byId("address").addEventListener("submit", (event) => {
   try {
     target = targetFor(input.value.trim());
   } catch {
-    showNotice("请输入有效的网址。");
+    showNotice(t("Enter a valid URL."));
     return;
   }
   navigate(target.href);
@@ -838,10 +841,10 @@ function downloadRow(file) {
   link.textContent = file.name;
   link.href = workspaceUrl(`/api/session/${encodeURIComponent(file.id)}`).href;
   link.download = "";
-  const remove = Object.assign(document.createElement("button"), { type: "button", textContent: "删除" });
-  remove.setAttribute("aria-label", `删除下载 ${file.name}`);
+  const remove = Object.assign(document.createElement("button"), { type: "button", textContent: t("Delete") });
+  remove.setAttribute("aria-label", t("Delete download {0}", file.name));
   remove.addEventListener("click", () => {
-    if (dataView && !dataView.downloadsPending && confirm(`删除服务器 ${dataView.server} 上的「${file.name}」？`)) {
+    if (dataView && !dataView.downloadsPending && confirm(t("Delete “{1}” from server {0}?", dataView.server, file.name))) {
       updateDownloads(file.id);
     }
   });
@@ -862,7 +865,7 @@ async function updateDownloads(deleteId) {
   view.downloadsPending = true;
   clearButton.disabled = true;
   updateClearWorkspaceButton();
-  status.textContent = deleteId === undefined ? "正在载入…" : "正在删除…";
+  status.textContent = deleteId === undefined ? t("Loading…") : t("Deleting…");
   const signal = view.controller.signal;
   try {
     if (deleteId !== undefined) {
@@ -871,7 +874,7 @@ async function updateDownloads(deleteId) {
     const files = await request("/api/session/downloads", undefined, signal);
     if (dataView !== view) return;
     list.replaceChildren(...files.map(downloadRow));
-    status.textContent = files.length ? "" : "暂无下载。";
+    status.textContent = files.length ? "" : t("No downloads.");
   } catch (error) {
     if (dataView === view) status.textContent = error.message;
   } finally {
@@ -908,8 +911,8 @@ function historyRow(entry) {
     dateTime: date.toISOString(), textContent: visitTime.format(date),
   });
   details.append(open, time);
-  const remove = Object.assign(document.createElement("button"), { type: "button", textContent: "删除" });
-  remove.setAttribute("aria-label", `删除 ${entry.url}`);
+  const remove = Object.assign(document.createElement("button"), { type: "button", textContent: t("Delete") });
+  remove.setAttribute("aria-label", t("Delete {0}", entry.url));
   remove.addEventListener("click", () => updateHistory({ deleteId: entry.id }));
   row.dataset.visitId = String(entry.id);
   row.append(details, remove);
@@ -926,7 +929,7 @@ async function updateHistory({ more = false, deleteId } = {}) {
   view.historyPending = true;
   moreButton.disabled = clearButton.disabled = true;
   updateClearWorkspaceButton();
-  status.textContent = deleteId === undefined ? "正在载入…" : "正在删除…";
+  status.textContent = deleteId === undefined ? t("Loading…") : t("Deleting…");
   const signal = view.controller.signal;
   try {
     if (deleteId !== undefined) {
@@ -947,7 +950,7 @@ async function updateHistory({ more = false, deleteId } = {}) {
     list.append(...entries.map(historyRow));
     view.before = nextBefore;
     moreButton.hidden = nextBefore === null;
-    status.textContent = list.childElementCount ? "" : "暂无浏览历史。";
+    status.textContent = list.childElementCount ? "" : t("No browsing history.");
   } catch (error) {
     if (dataView === view) status.textContent = error.message;
   } finally {
@@ -965,7 +968,7 @@ dataButton.addEventListener("click", () => {
   dataView = {
     controller: new AbortController(), server: serverId, before: null, historyPending: false, downloadsPending: false,
   };
-  byId("data-title").textContent = `管理服务器 ${serverId} 的数据`;
+  byId("data-title").textContent = t("Manage data on server {0}", serverId);
   byId("history-more").hidden = true;
   closeTools();
   dataDialog.showModal();
@@ -976,13 +979,13 @@ dataDialog.addEventListener("close", () => {
   if (!dataDialog.open) closeData();
 });
 byId("downloads-clear").addEventListener("click", () => {
-  if (dataView && !dataView.downloadsPending && confirm(`清空服务器 ${dataView.server} 的已下载文件？`)) {
+  if (dataView && !dataView.downloadsPending && confirm(t("Clear all downloads on server {0}?", dataView.server))) {
     updateDownloads(null);
   }
 });
 byId("history-more").addEventListener("click", () => updateHistory({ more: true }));
 byId("history-clear").addEventListener("click", () => {
-  if (dataView && !dataView.historyPending && confirm(`清空服务器 ${dataView.server} 的全部浏览历史？`)) {
+  if (dataView && !dataView.historyPending && confirm(t("Clear all browsing history on server {0}?", dataView.server))) {
     updateHistory({ deleteId: null });
   }
 });
@@ -990,10 +993,10 @@ clearWorkspaceButton.addEventListener("click", () => {
   const view = dataView;
   if (!view || !active || switching || ending || clearWorkspaceButton.disabled) return;
   const server = view.server;
-  if (!confirm(`永久清空服务器 ${server} 的整个工作区？\n\n`
-      + "将删除浏览历史、下载、Chrome 标签页、网站登录和缓存，并断开这台服务器的连接。")) return;
+  if (!confirm(t("Permanently clear the entire workspace on server {0}?\n\n", server)
+      + t("This deletes browsing history, downloads, Chrome tabs, website logins and cached files, then disconnects this server."))) return;
   closeData();
-  leaveWorkspace("/api/clear-workspace", { server }, `服务器 ${server} 的工作区已清空。`, "未能确认工作区已清空，请重试。");
+  leaveWorkspace("/api/clear-workspace", { server }, t("The workspace on server {0} has been cleared.", server), t("Could not confirm that the workspace was cleared. Please try again."));
 });
 
 async function leaveWorkspace(path, data, message, failure) {
@@ -1010,7 +1013,7 @@ async function leaveWorkspace(path, data, message, failure) {
     deviceViews?.postMessage({ node, message });
     reset(message);
   } catch (error) {
-    if (error.status === 401) reset("会话已结束，请重新输入密码。");
+    if (error.status === 401) reset(t("Your session has ended. Enter your password again."));
     else showNotice(error.status === 409 ? error.message : failure);
   } finally {
     ending = false;
@@ -1026,7 +1029,7 @@ deviceViews?.addEventListener("message", ({ data }) => {
 });
 
 logoutButton.addEventListener("click", () => {
-  leaveWorkspace("/api/logout", {}, "已退出当前设备。", "未能退出，请重试。");
+  leaveWorkspace("/api/logout", {}, t("Signed out on this device."), t("Could not sign out. Please try again."));
 });
 
 async function showWorkspaceSummary(node) {
@@ -1034,31 +1037,31 @@ async function showWorkspaceSummary(node) {
   byId("workspace-summary").hidden = false;
   const status = byId("summary-status");
   if (!node) {
-    status.textContent = "请选择要查看的服务器。";
+    status.textContent = t("Select a server to view its workspace.");
     return;
   }
-  byId("summary-title").textContent = node === "de" ? "法兰克福工作区" : "伦敦工作区";
+  byId("summary-title").textContent = node === "de" ? t("Frankfurt workspace") : t("London workspace");
   const open = byId("summary-open");
   open.href = "/?node=" + node;
   try {
     const data = await request("/api/session/summary?node=" + node, undefined, AbortSignal.timeout(5000));
     const labels = {
-      idle: "工作区可用",
-      busy: "工作区正在使用",
-      sleeping: "工作区已休眠",
-      unavailable: "工作区暂不可用",
+      idle: t("Workspace available"),
+      busy: t("Workspace in use"),
+      sleeping: t("Workspace asleep"),
+      unavailable: t("Workspace temporarily unavailable"),
     };
     status.textContent = Object.hasOwn(labels, data.state) ? labels[data.state] : labels.unavailable;
     if (data.state === "idle" && Number.isSafeInteger(data.tabs) && data.tabs >= 0) {
       byId("summary-details").hidden = false;
       byId("summary-tabs").textContent = String(data.tabs);
-      byId("summary-page").textContent = typeof data.page === "string" ? data.page : "暂未读取到网页地址";
+      byId("summary-page").textContent = typeof data.page === "string" ? data.page : t("Page URL not yet available");
     }
   } catch (error) {
     status.textContent = error.status === 401 || error.status === 404
-      ? "请先登录这个工作区。"
-      : "暂时无法读取工作区。";
-    if (error.status === 401 || error.status === 404) open.textContent = "登录并打开工作区";
+      ? t("Sign in to this workspace first.")
+      : t("The workspace is temporarily unavailable.");
+    if (error.status === 401 || error.status === 404) open.textContent = t("Sign in and open workspace");
   }
 }
 
@@ -1070,6 +1073,19 @@ if (entry.get("view") === "summary") {
 } else {
   if (loginServer) loginServer.value = selectedNode ?? savedServer();
   if (loginLanguage) {
+    loginLanguage.value = browserLanguage();
+    loginLanguage.addEventListener("change", () => {
+      changeLanguage(loginLanguage.value);
+      byId("login-notice").textContent = "";
+      quickSitesSummary.textContent = t("Quick links");
+      quickSitesList.querySelectorAll("button").forEach((button, index) => {
+        button.textContent = t(shortcutSites[index][0]);
+      });
+      showServerAvailability(Object.fromEntries(Object.keys(serverIds).map(node => [
+        node, serverDialog.querySelector(`[data-node="${node}"] .server-availability`)?.dataset.state,
+      ])));
+      refreshServerAvailability();
+    });
     loginLanguage.hidden = false;
     for (const label of loginLanguage.labels) label.hidden = false;
   }
@@ -1080,7 +1096,7 @@ if (entry.get("view") === "summary") {
     if (session.active) await connect(session);
     else await recover();
   } catch (error) {
-    if (error.status !== 401) byId("login-notice").textContent = "无法连接浏览入口，请刷新重试。";
+    if (error.status !== 401) byId("login-notice").textContent = t("Cannot connect to the gateway. Reload and try again.");
   } finally {
     byId("enter").disabled = false;
   }

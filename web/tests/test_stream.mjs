@@ -15,7 +15,7 @@ test("only a visible video that stops rendering falls back", t => {
   for (let i = 0; i < 11; i++) view.dispatchEvent(new Event("videoframe"));
   now = 1000;
   tick();
-  assert.match(label.textContent, /11 帧/);
+  assert.match(label.textContent, /11 fps/);
   document.hidden = true;
   now += 16000;
   tick();
@@ -67,7 +67,7 @@ test("one latency spike does not resize, sustained delay does so only once", t =
   assert.deepEqual(changes, []);
   [290, 521, 305, 86, 1530].forEach(sample);
   assert.deepEqual(changes, [540 * 300]);
-  assert.match(label.textContent, /1530 毫秒.*低带宽/);
+  assert.match(label.textContent, /1530 ms.*Low bandwidth/);
   stop();
   sample(500);
   assert.equal(label.hidden, true);
@@ -90,5 +90,5 @@ test("a slow route starts in request mode without a second resize", t => {
   const { sample, changes, label } = watch(t, true);
   [287, 302, 1924].forEach(sample);
   assert.deepEqual(changes, []);
-  assert.match(label.textContent, /低带宽/);
+  assert.match(label.textContent, /Low bandwidth/);
 });

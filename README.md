@@ -1,69 +1,60 @@
 # Avenlurio
 
-在 Chrome 打开 [Ave](https://avenlurio.zhongjiehuang.com/)，输入共享密码。登录后，在顶部填网址或搜索词，再点「打开」。网页在所选服务器的浏览器里运行，你可以在 Ave 页面内点击、滚动和输入。
-点击地址栏旁的「快捷网址」，可在远程浏览器打开常用网站。
+[English](README.md) · [简体中文](README.zh-CN.md)
 
-- 远程会话使用 Google Chrome。登录前可选择「浏览器语言」，默认 English (UK)，也可选简体中文。切换服务器时继续使用所选语言。
+Open [Ave](https://avenlurio.zhongjiehuang.com/) in Chrome. The sign-in form starts in English (UK). Choose **简体中文** to use Chinese for the controls and the remote browser. The tab remembers the choice for the session. Switching the interface leaves the active Chrome profile and its contents intact.
 
-- 服务器 1 和服务器 2 各有一个独立的共享工作区。换手机或电脑时，在 Ave 登录页选择原来的服务器并输入 Ave 密码，即可接续原来的窗口、标签页和网站登录。每台服务器一次由一台本机设备操作，其他设备等当前操作者退出或断开后再接手。
-- 登录页的服务器选项和左上角的切换菜单会定期更新「空闲」「正在使用」或「不可用」。保留了工作区但当前没人操作的服务器会显示「空闲」。
-- 点左上角的服务器编号，可选「服务器 1」「服务器 2」或「自动选择」。切到空闲服务器会接续它已有的工作区，正在使用的服务器会等到当前操作者断开。切到尚未有工作区的服务器时会尝试打开当前网页。
-- 点服务器编号也能查看「画面往返」耗时。它包含画面线路上的传输和排队时间，不包含目标网站处理点击的全部时间。连接持续偏慢时，两台服务器都会自动进入低带宽模式，降低画质并按需更新画面。再次连接时会重新评估线路。
-- 播放短视频时，可点工具栏的「视频模式」。画面会变模糊，点服务器编号可以查看实际显示帧率。读文字时点「退出视频」切回普通模式。切换只重连画面和音频，不关闭远程标签页。客户端无法解码时按钮不可用。前台连续 8 秒没有新画面会自动尝试恢复普通模式。
-- 新会话默认打开一个空白标签页。顶栏服务器选择旁的「恢复窗口」可唤回最小化的远程浏览器，按钮上的数字显示当前打开的标签页数量。点击「打开」也会恢复窗口。
-- 点「拼音」启动远程简体拼音，可在网页输入框和远程 Chrome 地址栏打字。再点一次会退出输入法并释放词库占用的内存。手机也可先点远程输入框，再用「输入文字」调用本机键盘。
-- 点击打开网址或操作远程网页时，Ave 会开启视频和网页的声音。可以在顶部开启或关闭声音。YouTube 如果提示登录验证，请在 YouTube 页面点「登录」。
-- 手机端会等比显示完整的远程窗口，并把管理数据、拼音和播放声音等操作收进「工具」。点顶栏的「麦克风」并允许本机浏览器访问麦克风，即可将声音传给远程 Chrome。远程网页首次使用时也会请求麦克风权限。断开连接或切换服务器时，麦克风会自动关闭。
-- 点「管理数据」可查看、打开或删除当前服务器的浏览记录，也可以保存或删除下载文件。每个工作区最多留存 4 个下载，每个最大 32 MiB。同一台服务器的下一位使用者可查看保留的记录和下载。
-- 在「管理数据」里确认「清空整个工作区」，会删除当前服务器的浏览历史、下载、Chrome 标签页、网站登录和缓存，然后退出这台服务器。
-- 点「退出」会结束当前设备对这台服务器的登录和控制，保留原来的标签页、网站登录和下载。直接关掉 Ave 页面也会让出控制权，但同一浏览器下次访问时仍可凭有效的登录 Cookie 自动接续。
+## Using a workspace
 
-## 运行方式
+Enter the shared password and select a server or leave **Automatic** selected. Enter a URL or search term and choose **Open**, or choose a site from **Quick links**. The site runs in Chrome on the selected server. Click, scroll and type in the remote display.
 
-统一域名保留英国 Lightsail 和德国 ECS 的两个 IPv4 地址。Nginx 在现有 443 端口上终止 TLS。自动选择时先尝试恢复当前浏览器已连接过的工作区。需要新建时，由伦敦网关读取两台主机的最新负载，分数相近时优先德国以给数据库留出余量。读数缺失或超过 25 秒时沿用轮换，首选节点已满或不可用时尝试另一台。两台都有工作区时，可手动选择其中一台接续。两边服务均不可用时，仍可访问的入口会显示「服务器均不可用」。手动选择时，会话固定在所选节点，节点不可用时 Ave 会提示重连或手动切换。
+- Each server has one shared workspace. Only one device can control it at a time. To continue on another device, disconnect the first device and sign in on the same server. An available workspace may still contain tabs and signed-in accounts.
+- Check availability on the sign-in screen or in the server menu. Moving to a server with an existing workspace resumes it. When creating a new workspace, Ave tries to open the current page.
+- The server menu shows display round-trip time, including network and queuing delays. The website may need additional time to respond. A slow connection activates low-bandwidth mode until the next connection.
+- Use video mode for short clips and switch back for reading. Switching reconnects display and audio while keeping the remote tabs open. The server menu reports the actual frame rate. Video requires a compatible decoder. After eight seconds without an updated frame in the foreground, Ave tries to return to normal mode.
+- New sessions start with an empty tab. The restore control shows the number of open tabs and brings back a minimised window. Opening a URL also restores it.
+- Enable Pinyin to enter Simplified Chinese in remote pages and the address bar. Turn it off to release the dictionary from memory. On a phone, focus the remote input first and use the text entry tool to open the local keyboard.
+- Interacting with a page starts remote audio and video. Control sound from the toolbar. If YouTube requests verification, sign in on the YouTube page. On phones, the entire window fits the screen and the tools menu groups typing, sound and data management.
+- Grant microphone access in your local browser and, when asked, on the remote site. Disconnecting or switching servers turns the microphone off.
+- Data management lets you view, reopen or delete history entries and save or delete downloads. Each workspace holds up to four files of 32 MiB each. The next person on that server can see retained history and downloads.
+- Clearing the workspace deletes history, downloads, tabs, website sessions and caches on the selected server, then signs you out. Signing out alone leaves the workspace intact. Closing the page releases control and a valid cookie lets the same browser reconnect.
 
-网络短暂中断后，Ave 会尝试重新接入原来的会话，并在恢复连接后重新接收声音。远程画面客户端作为一个压缩文件加载，浏览器可以在下次进入时复用。
+## How it works
 
-每个节点运行一个 aiohttp 网关和一个隔离的浏览器工作区，两台服务器合计最多保留两个工作区。工作区在设备退出后继续保留，直到有人清空。登录后从未接通过远程画面的新工作区在 5 分钟后释放名额。Google Chrome 的用户资料、已保存的下载及工作区记录存放在节点本机 `/var/local/avenlurio-browser-1/`。
+The domain has two IPv4 addresses, one for Lightsail in London and one for ECS in Frankfurt. Nginx terminates TLS on port 443. Automatic selection tries the previous workspace first. For a new workspace, the London gateway compares load and favours Frankfurt when scores are close to leave headroom for MySQL. Missing readings or readings older than 25 seconds trigger round-robin selection. A full or unavailable server sends the request to the other node. Manual selection pins the session. If both servers are unavailable, the reachable gateway reports the outage.
 
-断开画面连接约 5 分钟后，Ave 会休眠整个桌面，内存吃紧时缩短到约 90 秒。只要画面还连着，停下操作不会触发休眠。正在下载、有未完成的下载临时文件或无法确认下载状态时，Ave 会推迟休眠。重连时 Chrome 会恢复之前的标签页。仅保存在网页内存中的内容可能丢失，网站也可能要求重新登录，断开前请先保存正在编辑的内容。
+Each node runs an aiohttp gateway and one isolated desktop. A new workspace that never connects to a display expires after five minutes. Chrome profiles, downloads and workspace records live in `/var/local/avenlurio-browser-1/`. The display client is distributed as one compressed, reusable file. After a brief interruption, Ave reconnects the session and resumes audio.
 
-远程 Chrome 关闭了网页预加载、备用渲染进程和前进后退缓存，前进或后退时可能需要重新加载页面。服务器内存吃紧时，Ave 只按标签页 ID 回收符合条件的后台页，切回时由 Chrome 自动重新加载。没有合适的后台页、正在下载或扩展尚未升级时，Ave 会跳过本次回收。如果内存持续阻塞且 Chrome 一直失去响应，Ave 会在未发现下载临时文件时重启工作区。
+The desktop sleeps roughly five minutes after disconnection, or after about 90 seconds under memory pressure. A connected display can stay idle. Active, partial or unconfirmed downloads postpone sleep. Chrome restores tabs when you reconnect. Save your work first because unsaved page state and some logins can be lost.
 
-每个工作区独立运行 Google Chrome、Fcitx 和 PulseAudio。TigerVNC 监听私有 Unix 套接字，前端通过加密 WebSocket 和 noVNC 显示画面。服务器 1 的画面和语音使用 `ave1.zhongjiehuang.com`，服务器 2 默认使用 `ave2.zhongjiehuang.com`。连接服务器 2 时，客户端用少量测试数据比较直连和经过法兰克福的备用线路。直连较慢且备用线路明显更快时，客户端会经法兰克福连接伦敦的工作区。统一入口用短时凭据签发直连或备用线路的会话 Cookie。专用线路暂时不可用时，客户端通过统一入口连接同一个工作区。服务器上的 Chrome 使用本机公网 IPv4 或 IPv6 访问目标。浏览器进程仅能连接公网和 DNS 解析器。
+Chrome disables preloading, spare renderers and the back/forward cache. Under memory pressure, Ave can discard eligible background tabs by ID. Chrome reloads them on demand. Downloads, an outdated extension or a lack of suitable tabs prevent reclamation. Sustained pressure and an unresponsive browser can trigger a workspace restart if there are no partial downloads.
 
-两台服务器的画面每秒最多发送 60 次更新，统一使用轻量压缩。正常模式按视窗比例调整远程尺寸，总像素数以 854×480 为上限。前台页面每 3 秒通过同一条画面连接测量往返耗时。线路探测耗时达到 1.5 秒、画面往返连续两次达到 200 毫秒或单次达到 1.2 秒时，客户端改用增量请求，点击和按键后加快请求下一帧。
+Each desktop runs Chrome, Fcitx, PulseAudio and TigerVNC on a private Unix socket. noVNC uses encrypted WebSockets. Server 1 uses `ave1.zhongjiehuang.com` and server 2 uses `ave2.zhongjiehuang.com`. A small probe compares direct access to London with a route via Frankfurt. The client uses Frankfurt if the direct route is slow and the alternative is substantially faster. The main gateway issues short-lived credentials and provides a fallback route to the same workspace. Chrome reaches public IPv4 and IPv6 targets and DNS resolvers only.
 
-低带宽模式以 540×300 的像素量为目标，并为狭长窗口保留操作空间。鼠标移动时，客户端每 50 毫秒合并发送一次最新位置。按键和滚轮事件立即发送，拖动时保留正常的更新频率。升级此功能时需要同时更新 `viewer` 和 `app` 的静态资源。
+Normal mode allows up to 60 updates per second with light compression and a viewport budget of 854 × 480 pixels. Foreground connections sample the round trip every three seconds. A route probe of 1.5 seconds, two round trips of at least 200 ms, or one of at least 1.2 seconds triggers incremental requests. Clicks and keystrokes request a frame sooner. Low-bandwidth mode targets 540 × 300 pixels with room for narrow windows. Pointer moves are coalesced every 50 ms. Keys and wheel events are immediate and dragging keeps its usual frequency. Update both `viewer` and `app` together.
 
-视频模式在现有画面连接上协商 `ave-video-v1`。工作区所在节点通过私有套接字读取画面，复用一帧原始像素缓冲区，分块交给单线程 FFmpeg 和 libx264 实时编码，不保存录像。两台都以 12 帧/秒、44 kbit/s 为目标，长边最多 512 像素，同时最多有 4 帧未确认。画面尺寸在视频连接期间固定，鼠标坐标按比例映射回原桌面。客户端按需扩大接收缓冲区，断开时释放画布和视频解码器。此模式依赖客户端 WebCodecs，更新时需要同步部署两台的网关、`motion.py` 和打包后的 noVNC。
+Video mode negotiates `ave-video-v1` on the display connection. The server reads a private socket, reuses one raw frame buffer and streams blocks to single-threaded FFmpeg and libx264 without recording. Both nodes target 12 fps and 44 kbit/s with a maximum edge of 512 pixels and up to four unacknowledged frames. The display size stays fixed and pointer coordinates map back to the desktop. The WebCodecs client grows the receive buffer as needed and releases the canvas and decoder on disconnect. Update both gateways, `motion.py` and bundled noVNC together.
 
-## 部署和维护
+## Installation and maintenance
 
-从项目目录运行 `web/install.sh`。节点参数在伦敦用 `uk`，法兰克福用 `de`。以下命令以伦敦为例。
+Run `web/install.sh` from the repository root. Use `uk` for London and `de` for Frankfurt. These examples use London.
 
-1. 用 `sudo bash web/install.sh uk deps` 安装依赖并打包远程画面客户端，然后用 `sudo bash web/install.sh uk app` 安装应用及 systemd 单元。用 `sudo bash web/install.sh uk chrome` 安装普通 Chrome 和 Ave 的浏览器扩展。已有依赖时，可用 `sudo bash web/install.sh uk viewer` 单独重建客户端。
-2. 用 `python3 web/auth.py` 交互生成一份验证配置。在两台主机上分别运行 `sudo bash web/install.sh uk auth` 和对应的 `de auth`，通过标准输入复制同一份内容。临时配置文件用权限 `0600` 保存并在分发后删除。生成结果包含密码的 scrypt 校验值和节点认证密钥。
-3. 在两台主机上分别执行 `sudo bash web/install.sh uk http` 和对应的 `de http`。完成之后，分别签发域名证书。
+1. Install dependencies and bundle the viewer with `sudo bash web/install.sh uk deps`. Install the app and systemd units with `sudo bash web/install.sh uk app`. Install Chrome and the extension with `sudo bash web/install.sh uk chrome`. The `viewer` step rebuilds just the client.
+2. Generate the shared authentication configuration interactively with `python3 web/auth.py`. Feed the same configuration to `sudo bash web/install.sh uk auth` and the equivalent `de auth` through standard input. Protect any temporary file with mode `0600` and remove it after distribution. It contains a scrypt verifier and node authentication keys.
+3. Run `sudo bash web/install.sh uk http` and the equivalent `de http`. Obtain a certificate on each host.
 
    ```sh
    sudo certbot certonly --webroot --webroot-path /var/lib/avenlurio-web-acme \
      --non-interactive -d avenlurio.zhongjiehuang.com
    ```
 
-4. 用 `sudo bash web/install.sh uk https` 安装 TLS 虚拟主机和续期钩子。用 `sudo systemctl enable --now avenlurio-web.service` 启动。法兰克福使用相同流程和自己的节点参数。
-5. 为 `ave1.zhongjiehuang.com` 添加指向法兰克福服务器的 A 记录，为 `ave2.zhongjiehuang.com` 添加指向伦敦服务器的 A 记录。在各节点运行对应的 `direct-http` 安装步骤，以同一个 ACME webroot 为该节点的直连域名签发证书，再运行 `direct-https`。直连域名只提供工作区的实时连接。
+4. Install the TLS virtual host and renewal hook with `sudo bash web/install.sh uk https`. Start the service with `sudo systemctl enable --now avenlurio-web.service`. Repeat for Frankfurt with its node code.
+5. Point the A records for `ave1.zhongjiehuang.com` and `ave2.zhongjiehuang.com` at Frankfurt and London respectively. Run `direct-http` on each node, issue the direct certificate with the same ACME webroot, then run `direct-https`. These hosts carry live workspace connections only.
 
-在现有实例上部署直连时，可以单独更新网关及静态资源，然后重启 `avenlurio-web.service`。客户端短暂重连后会接回已有的 Chrome 工作区。
+Updating the gateway and assets requires restarting `avenlurio-web.service`. The client can then reconnect to Chrome. A browser service restart disconnects active users.
 
-从双槽位配置升级时，在两台服务器上分别运行 `app` 安装步骤。安装会停止原第二槽位的服务，使用该槽位的用户需重新登录。两台都安装完毕后，再重启各自的 `avenlurio-web.service` 加载新配置。
+For a two-slot upgrade, run `app` on both hosts. The installer stops the second slot. Its users must sign in again. Restart each gateway after both installations. For shared-workspace or history upgrades, also restart `avenlurio-browser@1.service`. Existing profiles are reused. History persists in `/var/local/avenlurio-browser-1/history.sqlite3` across sign-outs and restarts.
 
-升级到支持浏览历史的版本时，运行 `app` 安装步骤后，重启各节点的 `avenlurio-browser@1.service` 和 `avenlurio-web.service`。重启浏览器服务会结束当时的会话。每台服务器的历史保存在本机 `/var/local/avenlurio-browser-1/history.sqlite3`，在会话退出和服务重启后保留。
+For desktop sleep and the native messaging bridge, run `app` and `chrome --integration-only`, then restart the browser service. Build with `gcc` and `libc6-dev` or supply `--native-host FILE` for the correct architecture and libc. Load staged extension updates when the desktop is idle.
 
-升级到持久工作区时，在两台服务器运行 `app` 后各重启 `avenlurio-browser@1.service` 和 `avenlurio-web.service`。升级前仍保存在磁盘上的 Chrome 资料可在首次用原登录凭据连接时迁移。
-
-升级到按服务器共享工作区时，在两台服务器运行 `app` 后各重启 `avenlurio-browser@1.service` 和 `avenlurio-web.service`。已保存的工作区沿用原来的资料。
-
-升级空闲休眠和 C 消息桥接时，运行 `app` 和 `chrome --integration-only`，再重启 `avenlurio-browser@1.service`。在节点上编译桥接需要 `gcc` 和 `libc6-dev`。也可以给 `chrome --integration-only` 传入 `--native-host FILE`，安装为该节点架构和 libc 构建好的 Linux 二进制。浏览器服务重启时会断开当前连接。如果现有 Chrome 资料先暂存了扩展更新，等工作区再次空闲后重启浏览器服务即可加载新版。
-
-更换共享密码时，重新生成并同步验证配置，再显式重启两台的 `avenlurio-web.service` 和 `avenlurio-browser@1.service`，使原有登录凭据和密码同时失效。更新 Python 依赖时用 `deps` 安装，再重启这两个服务。
+To rotate the password, regenerate and distribute the authentication configuration, then restart both services on both nodes to revoke previous credentials. Install Python dependencies with `deps` and restart both services.

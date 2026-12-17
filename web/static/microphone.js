@@ -1,3 +1,4 @@
+import { t } from "./language.js";
 const sampleRate = 16000;
 const worklet = new URL("./microphone-worklet.js", import.meta.url);
 const reconnectDelays = [500, 1500, 3000, 6000, 8000];
@@ -18,7 +19,7 @@ export class RemoteMicrophone {
 
   async start() {
     if (!navigator.mediaDevices?.getUserMedia || !globalThis.AudioWorkletNode) {
-      this.notice("当前浏览器无法使用麦克风。");
+      this.notice(t("Microphone access is unavailable in this browser."));
       return;
     }
     const session = { retries: 0 };
@@ -55,16 +56,16 @@ export class RemoteMicrophone {
           socket.send(data);
         }
       };
-      node.addEventListener("processorerror", () => this.fail(session, "本机麦克风的音频处理已停止，请重新开启。"));
+      node.addEventListener("processorerror", () => this.fail(session, t("Local microphone processing stopped. Enable the microphone again.")));
       const source = session.source = context.createMediaStreamSource(session.stream);
       source.connect(node).connect(context.destination);
       for (const track of session.stream.getAudioTracks()) {
-        track.addEventListener("ended", () => this.fail(session, "本机麦克风已停止，请检查设备后重新开启。"));
+        track.addEventListener("ended", () => this.fail(session, t("The local microphone stopped. Check the device and enable it again.")));
       }
       this.connect(session);
     } catch (error) {
       this.fail(session, error.name === "NotAllowedError"
-        ? "请在本机浏览器中允许 Ave 使用麦克风。" : "无法开启麦克风，请检查本机的麦克风设置。");
+        ? t("Allow microphone access for Ave in your local browser.") : t("Cannot start the microphone. Check your local microphone settings."));
     }
   }
 

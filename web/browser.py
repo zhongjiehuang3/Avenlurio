@@ -600,7 +600,7 @@ class Slot:
                     return web.Response(status=204)
             except asyncio.TimeoutError:
                 pass
-            return web.json_response({"error": "暂时无法恢复浏览器窗口。"}, status=422)
+            return web.json_response({"error": "Cannot restore the browser window right now."}, status=422)
         if request.method == "POST" and action in {"history", "delete-history", "delete-downloads",
                                                    "navigate", "restore-page", "text", "input-method"}:
             data = await request.json()
@@ -623,7 +623,7 @@ class Slot:
                     return web.Response(status=204)
                 except OSError as error:
                     logging.error("Could not delete browser downloads: %s", error)
-                    return web.json_response({"error": "部分下载未能删除，请重试。"}, status=422)
+                    return web.json_response({"error": "Some downloads could not be deleted. Please try again."}, status=422)
             if action in {"history", "delete-history"}:
                 key = "before" if action == "history" else "id"
                 visit_id = data.get(key)
@@ -637,7 +637,7 @@ class Slot:
                     return web.Response(status=204)
                 except sqlite3.Error as error:
                     logging.error("Could not access browsing history: %s", error)
-                    return web.json_response({"error": "暂时无法访问浏览历史，请稍后再试。"}, status=422)
+                    return web.json_response({"error": "Browsing history is temporarily unavailable. Please try again later."}, status=422)
             if action in {"text", "input-method"}:
                 try:
                     if action == "input-method":
@@ -649,7 +649,7 @@ class Slot:
                     await desktop.services.paste(text, data.get("submit") is True)
                     return web.Response(status=204)
                 except (OSError, RuntimeError, asyncio.TimeoutError):
-                    return web.json_response({"error": "中文输入暂时不可用，请重试。"}, status=422)
+                    return web.json_response({"error": "Chinese input is temporarily unavailable. Please try again."}, status=422)
             url = data.get("url")
             if not http_url(url):
                 raise web.HTTPBadRequest()
@@ -658,7 +658,7 @@ class Slot:
             else:
                 opened = await desktop.navigate(url)
             if not opened:
-                return web.json_response({"error": "网页未载入，请在远程浏览器中查看。"}, status=422)
+                return web.json_response({"error": "Page not loaded. Check the remote browser."}, status=422)
             return web.Response(status=204)
         raise web.HTTPNotFound()
 

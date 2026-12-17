@@ -1,0 +1,206 @@
+// Translate interface text only. Remote page content, history and filenames stay verbatim.
+const chinese = {
+  "Password": "密码",
+  "Server": "服务器",
+  "Automatic": "自动选择",
+  "Server 1 (checking)": "服务器 1（查询中）",
+  "Server 2 (checking)": "服务器 2（查询中）",
+  "Each server has its own workspace. Only one device can control it at a time.": "每台服务器各有一个工作区，同一时间由一台设备操作。",
+  "Interface and browser language": "界面和浏览器语言",
+  "Sign in": "进入",
+  "Ave workspace": "Ave 工作区",
+  "Loading workspace…": "正在读取工作区…",
+  "Tabs": "标签页",
+  "Current page URL": "当前页面地址",
+  "Open workspace": "打开工作区",
+  "Connecting to server": "正在连接服务器",
+  "Show the remote browser window": "显示远程浏览器窗口",
+  "Enter a URL or search": "输入网址或搜索",
+  "Go": "打开",
+  "Tools": "工具",
+  "Simplified Chinese Pinyin": "简体拼音",
+  "Pinyin": "拼音",
+  "Type text": "输入文字",
+  "Video mode": "视频模式",
+  "Enable audio": "开启声音",
+  "Enable microphone": "开启麦克风",
+  "Manage data": "管理数据",
+  "Sign out on this device and keep the server workspace": "退出当前设备，保留服务器工作区",
+  "Sign out": "退出",
+  "Remote browser": "远程浏览器",
+  "Connecting to the browser…": "正在连接浏览器…",
+  "Reconnect": "重新连接",
+  "Switch server": "切换服务器",
+  "Each server has a separate shared workspace. If the selected server has no workspace yet, Ave will try to open your current page.": "每台服务器有自己的共享工作区。如果这台服务器尚未有工作区，会尝试打开当前网页。",
+  "Checking": "查询中",
+  "Cancel": "取消",
+  "Downloads": "下载文件",
+  "Clear downloads": "清空下载",
+  "Browsing history": "浏览历史",
+  "Clear history": "清空浏览历史",
+  "Load more": "加载更多",
+  "Clear entire workspace": "清空整个工作区",
+  "Close": "关闭",
+  "Type and press Enter": "输入并回车",
+  "Type": "输入",
+  "Available": "空闲",
+  "In use": "正在使用",
+  "Unavailable": "不可用",
+  "Unknown status": "状态未知",
+  "Audio disconnected. Reconnecting…": "声音连接中断，正在重新连接…",
+  "Video interrupted. Returning to standard mode.": "视频传输中断，正在恢复普通模式。",
+  "Select “Enable audio” to resume playback.": "请点「开启声音」以恢复播放。",
+  "This browser cannot play Ave audio.": "当前浏览器无法播放 Ave 声音。",
+  "Cancel microphone setup": "取消开启麦克风",
+  "Cancel microphone reconnection": "取消麦克风重连",
+  "Mute microphone": "关闭麦克风",
+  "Starting": "开启中",
+  "Reconnecting": "重连中",
+  "Microphone": "麦克风",
+  "All servers are unavailable": "服务器均不可用",
+  "The operation could not be completed": "操作未完成",
+  "Connecting": "连接中",
+  "Temporarily unavailable": "暂不可用",
+  "Server unavailable": "服务器暂不可用",
+  "Direct display and audio connection": "画面和语音已直连",
+  "Display and audio are using the fallback route": "画面和语音使用备用线路",
+  "Display and audio are using the gateway": "画面和语音走统一入口",
+  "Disable audio": "关闭声音",
+  "Restore window": "恢复窗口",
+  "Exit video": "退出视频",
+  "This browser cannot decode the video.": "当前浏览器无法解码视频画面",
+  "Return to standard browsing mode": "返回普通网页模式",
+  "Prioritise smooth playback over image quality": "降低画质，优先保持视频流畅",
+  "Browser disconnected": "浏览连接中断",
+  "Disconnected. Reconnecting…": "连接中断，正在重新连接…",
+  "Could not connect to the browser": "浏览器未能连接",
+  "Your session has ended. Enter your password again.": "会话已结束，请重新输入密码。",
+  "Network interrupted. Please try again.": "网络连接中断，请重试",
+  "Applying server settings…": "正在应用服务器设置…",
+  "The previous page could not be loaded.": "刚才的网页暂时未能载入。",
+  "Could not switch servers. Please try again.": "切换服务器未完成，请重试。",
+  "Connecting…": "正在连接…",
+  "The connection timed out or was interrupted. Please try again.": "连接服务器超时或中断，请重试。",
+  "The page request timed out or was interrupted. Please try again.": "打开网页超时或中断，请重试。",
+  "Google Maps": "Google 地图",
+  "Wikipedia": "维基百科",
+  "Quick links": "快捷网址",
+  "Enter a valid URL.": "请输入有效的网址。",
+  "Delete": "删除",
+  "Loading…": "正在载入…",
+  "Deleting…": "正在删除…",
+  "No downloads.": "暂无下载。",
+  "No browsing history.": "暂无浏览历史。",
+  "This deletes browsing history, downloads, Chrome tabs, website logins and cached files, then disconnects this server.": "将删除浏览历史、下载、Chrome 标签页、网站登录和缓存，并断开这台服务器的连接。",
+  "Could not confirm that the workspace was cleared. Please try again.": "未能确认工作区已清空，请重试。",
+  "Signed out on this device.": "已退出当前设备。",
+  "Could not sign out. Please try again.": "未能退出，请重试。",
+  "Select a server to view its workspace.": "请选择要查看的服务器。",
+  "Frankfurt workspace": "法兰克福工作区",
+  "London workspace": "伦敦工作区",
+  "Workspace available": "工作区可用",
+  "Workspace in use": "工作区正在使用",
+  "Workspace asleep": "工作区已休眠",
+  "Workspace temporarily unavailable": "工作区暂不可用",
+  "Page URL not yet available": "暂未读取到网页地址",
+  "Sign in to this workspace first.": "请先登录这个工作区。",
+  "The workspace is temporarily unavailable.": "暂时无法读取工作区。",
+  "Sign in and open workspace": "登录并打开工作区",
+  "Cannot connect to the gateway. Reload and try again.": "无法连接浏览入口，请刷新重试。",
+  "Video mode · Receiving frames": "视频模式 · 正在接收画面",
+  "Measuring display latency": "正在测量画面延迟",
+  " · Low bandwidth": " · 低带宽模式",
+  "Microphone access is unavailable in this browser.": "当前浏览器无法使用麦克风。",
+  "Local microphone processing stopped. Enable the microphone again.": "本机麦克风的音频处理已停止，请重新开启。",
+  "The local microphone stopped. Check the device and enable it again.": "本机麦克风已停止，请检查设备后重新开启。",
+  "Allow microphone access for Ave in your local browser.": "请在本机浏览器中允许 Ave 使用麦克风。",
+  "Cannot start the microphone. Check your local microphone settings.": "无法开启麦克风，请检查本机的麦克风设置。",
+  "No workspaces are free. Select a server manually.": "当前没有空闲工作区，请手动选择服务器。",
+  "is in use. Try again after the other device signs out or disconnects.": "正在使用，请等当前设备退出或断开后重试。",
+  "Too many attempts. Wait and try again.": "尝试过于频繁，请稍后再试。",
+  "Incorrect password": "密码错误",
+  "The server has changed. Reload before continuing.": "服务器已切换，请刷新后再操作。",
+  "Cannot restore the browser window right now.": "暂时无法恢复浏览器窗口。",
+  "Some downloads could not be deleted. Please try again.": "部分下载未能删除，请重试。",
+  "Browsing history is temporarily unavailable. Please try again later.": "暂时无法访问浏览历史，请稍后再试。",
+  "Chinese input is temporarily unavailable. Please try again.": "中文输入暂时不可用，请重试。",
+  "Page not loaded. Check the remote browser.": "网页未载入，请在远程浏览器中查看。",
+  "Server 1": "服务器 1",
+  "Server 2": "服务器 2",
+  "Server {0} ({1})": "服务器 {0}（{1}）",
+  "Server {0}": "服务器 {0}",
+  "Connected to {0}": "当前连接{0}",
+  "Switch server. {0}": "切换服务器。{0}",
+  "Restore window ({0} tabs)": "恢复窗口，{0} 个标签页",
+  "Switching to server {0}…": "正在切换到服务器 {0}…",
+  "Delete download {0}": "删除下载 {0}",
+  "Delete “{1}” from server {0}?": "删除服务器 {0} 上的「{1}」？",
+  "Delete {0}": "删除 {0}",
+  "Manage data on server {0}": "管理服务器 {0} 的数据",
+  "Clear all downloads on server {0}?": "清空服务器 {0} 的已下载文件？",
+  "Clear all browsing history on server {0}?": "清空服务器 {0} 的全部浏览历史？",
+  "Permanently clear the entire workspace on server {0}?\n\n": "永久清空服务器 {0} 的整个工作区？\n\n",
+  "The workspace on server {0} has been cleared.": "服务器 {0} 的工作区已清空。",
+  "Video mode · {0} fps": "视频模式 · {0} 帧/秒",
+  "Display round trip: {0} ms": "画面往返 {0} 毫秒",
+  "is temporarily unavailable.": "暂不可用。"
+};
+
+const preference = "ave.interface";
+let chineseUI = false;
+try { chineseUI = sessionStorage.getItem(preference) === "zh-CN"; } catch {}
+export function browserLanguage() {
+  return chineseUI ? "zh-CN" : "en-GB";
+}
+export function t(message, ...args) {
+  const text = chineseUI && Object.hasOwn(chinese, message) ? chinese[message] : message;
+  return text.replace(/\{(\d+)\}/g, (token, i) => i < args.length ? String(args[i]) : token);
+}
+
+// A running workspace may still use the previous message catalogue.
+const legacyErrors = new Map(Object.entries(chinese).map(([en, zh]) => [zh, en]));
+export function serverMessage(message) {
+  if (typeof message !== "string" || !message) return "";
+  message = legacyErrors.get(message) || message;
+  const match = /^Server ([12]) (.+)$/.exec(message);
+  return match ? t("Server {0}", match[1]) + " " + t(match[2]) : t(message);
+}
+
+const staticLabels = [];
+export function initialiseLanguage() {
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    const original = node.data;
+    const text = original.trim();
+    if (Object.hasOwn(chinese, text)) {
+      staticLabels.push(() => { node.data = original.replace(text, t(text)); });
+    }
+  }
+  for (const attr of ["title", "placeholder", "aria-label"]) {
+    for (const el of document.querySelectorAll("[" + attr + "]")) {
+      const value = el.getAttribute(attr);
+      staticLabels.push(() => el.setAttribute(attr, t(value)));
+    }
+  }
+  for (const button of document.querySelectorAll("[data-ui-language]")) {
+    button.addEventListener("click", () => {
+      changeLanguage(chineseUI ? "en-GB" : "zh-CN");
+      location.reload();
+    });
+  }
+  renderLanguage();
+}
+export function changeLanguage(value) {
+  chineseUI = value === "zh-CN";
+  try { sessionStorage.setItem(preference, browserLanguage()); } catch {}
+  renderLanguage();
+}
+function renderLanguage() {
+  document.documentElement.lang = browserLanguage();
+  for (const apply of staticLabels) apply();
+  for (const button of document.querySelectorAll("[data-ui-language]")) {
+    button.textContent = chineseUI ? "English" : "中文";
+    button.lang = chineseUI ? "en" : "zh-CN";
+  }
+}

@@ -1,3 +1,4 @@
+import { t } from "./language.js";
 export const normalPixels = 854 * 480;
 
 export function watchVideo(view, label, stalled) {
@@ -14,7 +15,7 @@ export function watchVideo(view, label, stalled) {
     frames = 0;
     previous = lastFrame = performance.now();
   };
-  label.textContent = "视频模式 · 正在接收画面";
+  label.textContent = t("Video mode · Receiving frames");
   label.hidden = false;
   view.addEventListener("videoframe", frame);
   document.addEventListener("visibilitychange", reset);
@@ -27,7 +28,7 @@ export function watchVideo(view, label, stalled) {
       return;
     }
     const fps = Math.round(frames * 1000 / Math.max(1, now - previous));
-    label.textContent = `视频模式 · ${fps} 帧/秒`;
+    label.textContent = t("Video mode · {0} fps", fps);
     previous = now;
     frames = 0;
   }, 1000);
@@ -51,8 +52,8 @@ export function watchDisplay(view, display, label, limited) {
   let slowSamples = 0;
   let ignorePending = false;
   const report = (ms) => {
-    label.textContent = (ms === undefined ? "正在测量画面延迟" : `画面往返 ${Math.round(ms)} 毫秒`) +
-      (limited ? " · 低带宽模式" : "");
+    label.textContent = (ms === undefined ? t("Measuring display latency") : t("Display round trip: {0} ms", Math.round(ms))) +
+      (limited ? t(" · Low bandwidth") : "");
     label.hidden = false;
   };
   const sample = ({ detail: ms }) => {
