@@ -42,11 +42,18 @@ class ChromeSession:
         fresh = not preferences.is_file()
         prefs = {} if fresh else json.loads(preferences.read_text(encoding="utf-8"))
         language = self.options.language
-        prefs.setdefault("intl", {}).setdefault("accept_languages", f"{language},{language.split('-')[0]}")
+        prefs.setdefault("intl", {}).setdefault(
+            "accept_languages", f"{language},{language.split('-')[0]}"
+        )
         prefs.setdefault("session", {})["restore_on_startup"] = 1
-        prefs.setdefault("download", {}).update(default_directory=str(downloads), prompt_for_download=False)
+        prefs.setdefault("download", {}).update(
+            default_directory=str(downloads), prompt_for_download=False
+        )
         args = [
-            "--start-maximized", "--no-first-run", "--no-default-browser-check", "--disable-dev-shm-usage",
+            "--start-maximized",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-dev-shm-usage",
             # Release the previous document on navigation and skip speculative renderers.
             "--disable-features=BackForwardCache,SpareRendererForSitePerProcess",
         ]
@@ -55,7 +62,9 @@ class ChromeSession:
             # Chrome's default storage partition is keyed by "x". Restore page
             # text to the device's CSS pixel size after scaling the window chrome.
             if fresh:
-                prefs["partition"] = {"default_zoom_level": {"x": math.log(1 / MOBILE_WINDOW_SCALE, 1.2)}}
+                prefs["partition"] = {
+                    "default_zoom_level": {"x": math.log(1 / MOBILE_WINDOW_SCALE, 1.2)}
+                }
         temp = preferences.with_suffix(".tmp")
         temp.write_text(json.dumps(prefs), encoding="utf-8")
         temp.replace(preferences)
@@ -63,10 +72,18 @@ class ChromeSession:
             args.append("about:blank")
         self.server = await asyncio.start_unix_server(self.receive, path=self.socket)
         self.process = await asyncio.create_subprocess_exec(
-            str(CHROME), f"--user-data-dir={profile}", *args,
-            env={**self.env, "HOME": str(self.cache), "LANGUAGE": language.replace("-", "_"),
-                 "AVENLURIO_CHROME_SOCKET": str(self.socket)},
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, start_new_session=True,
+            str(CHROME),
+            f"--user-data-dir={profile}",
+            *args,
+            env={
+                **self.env,
+                "HOME": str(self.cache),
+                "LANGUAGE": language.replace("-", "_"),
+                "AVENLURIO_CHROME_SOCKET": str(self.socket),
+            },
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=True,
         )
         exited = asyncio.create_task(self.process.wait())
         connected = asyncio.create_task(self.ready.wait())
@@ -81,7 +98,7 @@ class ChromeSession:
 
     async def receive(self, reader, writer):
         async def message():
-            size, = HEADER.unpack(await reader.readexactly(HEADER.size))
+            (size,) = HEADER.unpack(await reader.readexactly(HEADER.size))
             if not 0 < size <= MESSAGE_LIMIT:
                 raise ValueError("Invalid Chrome message size")
             data = json.loads(await reader.readexactly(size))
@@ -90,7 +107,9 @@ class ChromeSession:
             return data
 
         try:
-            if self.connection is not None or await asyncio.wait_for(message(), 3) != {"event": "ready"}:
+            if self.connection is not None or await asyncio.wait_for(message(), 3) != {
+                "event": "ready"
+            }:
                 return
             if self.connection is not None:
                 return
@@ -150,8 +169,16 @@ class ChromeSession:
                 with contextlib.suppress(OSError, asyncio.TimeoutError):
                     await self.command("restore-window")
                     keys = await asyncio.create_subprocess_exec(
-                        "xdotool", "key", "--clearmodifiers", "--delay", "150", "alt+f", "x",
-                        env=self.env, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+                        "xdotool",
+                        "key",
+                        "--clearmodifiers",
+                        "--delay",
+                        "150",
+                        "alt+f",
+                        "x",
+                        env=self.env,
+                        stdout=asyncio.subprocess.DEVNULL,
+                        stderr=asyncio.subprocess.DEVNULL,
                     )
                     try:
                         await asyncio.wait_for(keys.wait(), 2)

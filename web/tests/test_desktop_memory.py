@@ -50,7 +50,8 @@ class InputMethodTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError):
             await self.services.input_method(True)
         toggled, queried = await asyncio.gather(
-            self.services.input_method(True), self.services.input_method(False),
+            self.services.input_method(True),
+            self.services.input_method(False),
         )
         self.assertTrue(toggled and queried)
         self.assertEqual(self.services.spawn.await_count, 2)

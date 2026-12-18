@@ -33,7 +33,9 @@ class VideoTests(unittest.IsolatedAsyncioTestCase):
             self.assertLessEqual(max(dst), 512)
             self.assertTrue(all(x % 2 == 0 for x in dst))
             event = struct.pack(">BBHH", 5, 1, dst[0] - 1, dst[1] - 1)
-            self.assertEqual(motion.pointer(event, src, dst), struct.pack(">BBHH", 5, 1, src[0]-1, src[1]-1))
+            self.assertEqual(
+                motion.pointer(event, src, dst), struct.pack(">BBHH", 5, 1, src[0] - 1, src[1] - 1)
+            )
         with self.assertRaises(motion.StreamError):
             motion.size_for(4096, 4096)
 
@@ -64,12 +66,16 @@ class VideoTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await motion.read_screen(stream, (8, 4)), pixels)
 
     async def test_reuse_frame_for_split_rows_and_consecutive_updates(self):
-        first = (struct.pack(">BBH", 0, 0, 2) +
-                 struct.pack(">4Hi", 0, 0, 1, 2, 0) + b"aaaacccc" +
-                 struct.pack(">4Hi", 1, 0, 1, 2, 0) + b"bbbbdddd")
+        first = (
+            struct.pack(">BBH", 0, 0, 2)
+            + struct.pack(">4Hi", 0, 0, 1, 2, 0)
+            + b"aaaacccc"
+            + struct.pack(">4Hi", 1, 0, 1, 2, 0)
+            + b"bbbbdddd"
+        )
         second = struct.pack(">BBH4Hi", 0, 0, 1, 0, 0, 2, 2, 0) + b"abcd" * 4
         data = first + second
-        reader = motion.Reader(Socket(*(data[i:i+7] for i in range(0, len(data), 7))))
+        reader = motion.Reader(Socket(*(data[i : i + 7] for i in range(0, len(data), 7))))
         pixels = memoryview(bytearray(16))
         for expected in (b"aaaabbbbccccdddd", b"abcd" * 4):
             self.assertIs(await motion.read_screen(reader, (2, 2), pixels), pixels)
@@ -90,10 +96,17 @@ class VideoTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(chunk.obj is pixels.obj and len(chunk) <= 65536 for chunk in chunks))
 
     async def test_no_unsupported_control_forwarded(self):
-        for msg in (b"\3" + bytes(9), b"\2\0\0\1" + bytes(4), b"\6" + bytes(7), b"\5\xff" + bytes(4)):
+        for msg in (
+            b"\3" + bytes(9),
+            b"\2\0\0\1" + bytes(4),
+            b"\6" + bytes(7),
+            b"\5\xff" + bytes(4),
+        ):
             upstream = Socket()
             with self.assertRaises(motion.StreamError):
-                await motion.controls(Socket(msg), upstream, motion.Window(), (640, 360), (480, 270))
+                await motion.controls(
+                    Socket(msg), upstream, motion.Window(), (640, 360), (480, 270)
+                )
             upstream.send_bytes.assert_not_called()
 
     async def test_encoder_packet_boundaries(self):

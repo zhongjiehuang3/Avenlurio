@@ -84,9 +84,15 @@ class DesktopServices:
         self.input_lock = asyncio.Lock()
         self.sound_lock = asyncio.Lock()
 
-    async def spawn(self, *args, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL):
+    async def spawn(
+        self, *args, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL
+    ):
         return await asyncio.create_subprocess_exec(
-            *args, env=self.env, stdin=stdin, stdout=stdout, stderr=asyncio.subprocess.DEVNULL,
+            *args,
+            env=self.env,
+            stdin=stdin,
+            stdout=stdout,
+            stderr=asyncio.subprocess.DEVNULL,
         )
 
     async def command(self, *args):
@@ -106,7 +112,10 @@ class DesktopServices:
             profile.write_text(INPUT_PROFILE)
             (profile.parent / "config").write_text("[Behavior]\nShareInputState=All\n")
         self.bus = await self.spawn(
-            "dbus-daemon", "--session", "--nofork", "--nopidfile",
+            "dbus-daemon",
+            "--session",
+            "--nofork",
+            "--nopidfile",
             f"--address={self.env['DBUS_SESSION_BUS_ADDRESS']}",
         )
         await wait_for_socket(self.bus, self.bus_socket)
@@ -119,12 +128,20 @@ class DesktopServices:
             await stop_process(self.sound)
             self.pulse_socket.unlink(missing_ok=True)
             self.sound = await self.spawn(
-                "pulseaudio", "--daemonize=no", "--exit-idle-time=-1", "--use-pid-file=no",
-                "--disable-shm=yes", "-n",
-                "-L", "module-null-sink sink_name=ave format=s16le rate=48000 channels=2",
-                "-L", f"module-null-sink sink_name=ave_mic format=s16le rate={MICROPHONE_RATE} channels=1",
-                "-L", "module-remap-source master=ave_mic.monitor source_name=ave_microphone source_properties=device.description=Ave_Microphone",
-                "-L", f"module-native-protocol-unix socket={self.pulse_socket} auth-anonymous=1",
+                "pulseaudio",
+                "--daemonize=no",
+                "--exit-idle-time=-1",
+                "--use-pid-file=no",
+                "--disable-shm=yes",
+                "-n",
+                "-L",
+                "module-null-sink sink_name=ave format=s16le rate=48000 channels=2",
+                "-L",
+                f"module-null-sink sink_name=ave_mic format=s16le rate={MICROPHONE_RATE} channels=1",
+                "-L",
+                "module-remap-source master=ave_mic.monitor source_name=ave_microphone source_properties=device.description=Ave_Microphone",
+                "-L",
+                f"module-native-protocol-unix socket={self.pulse_socket} auth-anonymous=1",
             )
             try:
                 await wait_for_socket(self.sound, self.pulse_socket)
@@ -179,7 +196,12 @@ class DesktopServices:
             await stop_process(self.clipboard)
             payload = text.encode()
             self.clipboard = await self.spawn(
-                "xclip", "-selection", "clipboard", "-i", "-quiet", stdin=asyncio.subprocess.PIPE,
+                "xclip",
+                "-selection",
+                "clipboard",
+                "-i",
+                "-quiet",
+                stdin=asyncio.subprocess.PIPE,
             )
             self.clipboard.stdin.write(payload)
             await self.clipboard.stdin.drain()
@@ -202,14 +224,17 @@ class DesktopServices:
         if self.audio_task is not None and not self.audio_task.done():
             raise web.HTTPConflict()
         self.audio_task = asyncio.current_task()
-        ws = web.WebSocketResponse(timeout=2, heartbeat=25, protocols=("binary",),
-                                   max_msg_size=256, compress=False)
+        ws = web.WebSocketResponse(
+            timeout=2, heartbeat=25, protocols=("binary",), max_msg_size=256, compress=False
+        )
         capture = None
         tasks = []
 
         async def send():
             try:
-                while chunk := await asyncio.wait_for(capture.stdout.read(8192), VOICE_IDLE_TIMEOUT):
+                while chunk := await asyncio.wait_for(
+                    capture.stdout.read(8192), VOICE_IDLE_TIMEOUT
+                ):
                     await asyncio.wait_for(ws.send_bytes(chunk), VOICE_WRITE_TIMEOUT)
             except asyncio.TimeoutError:
                 logging.warning("Session audio capture or delivery stalled")
@@ -221,10 +246,32 @@ class DesktopServices:
         try:
             await self.ensure_sound()
             capture = await self.spawn(
-                "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
-                "-f", "pulse", "-fragment_size", "3840", "-i", "ave.monitor",
-                "-c:a", "libopus", "-application", "lowdelay", "-b:a", "64k",
-                "-f", "webm", "-live", "1", "-cluster_time_limit", "80", "-flush_packets", "1", "pipe:1",
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-nostdin",
+                "-f",
+                "pulse",
+                "-fragment_size",
+                "3840",
+                "-i",
+                "ave.monitor",
+                "-c:a",
+                "libopus",
+                "-application",
+                "lowdelay",
+                "-b:a",
+                "64k",
+                "-f",
+                "webm",
+                "-live",
+                "1",
+                "-cluster_time_limit",
+                "80",
+                "-flush_packets",
+                "1",
+                "pipe:1",
                 stdout=asyncio.subprocess.PIPE,
             )
             await ws.prepare(request)
@@ -250,14 +297,26 @@ class DesktopServices:
         if self.microphone_task is not None and not self.microphone_task.done():
             raise web.HTTPConflict()
         self.microphone_task = asyncio.current_task()
-        ws = web.WebSocketResponse(timeout=2, receive_timeout=VOICE_IDLE_TIMEOUT, heartbeat=25,
-                                   protocols=("binary",), max_msg_size=1024, compress=False)
+        ws = web.WebSocketResponse(
+            timeout=2,
+            receive_timeout=VOICE_IDLE_TIMEOUT,
+            heartbeat=25,
+            protocols=("binary",),
+            max_msg_size=1024,
+            compress=False,
+        )
         playback = None
         try:
             await self.ensure_sound()
             playback = await self.spawn(
-                "pacat", "--playback", "--device=ave_mic", "--raw", "--format=s16le",
-                f"--rate={MICROPHONE_RATE}", "--channels=1", "--latency-msec=40",
+                "pacat",
+                "--playback",
+                "--device=ave_mic",
+                "--raw",
+                "--format=s16le",
+                f"--rate={MICROPHONE_RATE}",
+                "--channels=1",
+                "--latency-msec=40",
                 stdin=asyncio.subprocess.PIPE,
             )
             pipe = playback.stdin.transport.get_extra_info("pipe")

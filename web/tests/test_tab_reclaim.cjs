@@ -8,7 +8,14 @@ const source = readFileSync(join(__dirname, "../chrome-extension/background.js")
 const event = { addListener() {} };
 
 function background(id, overrides = {}) {
-  return { id, active: false, autoDiscardable: true, status: "complete", lastAccessed: id, ...overrides };
+  return {
+    id,
+    active: false,
+    autoDiscardable: true,
+    status: "complete",
+    lastAccessed: id,
+    ...overrides,
+  };
 }
 
 function extension(tabs, { downloading = false, beforeGet } = {}) {
@@ -16,17 +23,35 @@ function extension(tabs, { downloading = false, beforeGet } = {}) {
   let receive, reply;
   const port = {
     onDisconnect: event,
-    onMessage: { addListener(listener) { receive = listener; } },
-    postMessage(message) { if (message.id) reply = message; },
+    onMessage: {
+      addListener(listener) {
+        receive = listener;
+      },
+    },
+    postMessage(message) {
+      if (message.id) reply = message;
+    },
   };
   const chrome = {
     runtime: { connectNative: () => port, onStartup: event, onInstalled: event },
-    webNavigation: { onCommitted: event, onHistoryStateUpdated: event, onReferenceFragmentUpdated: event },
-    downloads: { onCreated: event, onChanged: event, search: async () => downloading ? [{}] : [] },
+    webNavigation: {
+      onCommitted: event,
+      onHistoryStateUpdated: event,
+      onReferenceFragmentUpdated: event,
+    },
+    downloads: {
+      onCreated: event,
+      onChanged: event,
+      search: async () => (downloading ? [{}] : []),
+    },
     tabs: {
-      onCreated: event, onRemoved: event, SPLIT_VIEW_ID_NONE: -1,
+      onCreated: event,
+      onRemoved: event,
+      SPLIT_VIEW_ID_NONE: -1,
       async query({ active }) {
-        return tabs.filter(tab => active === undefined || tab.active === active).map(tab => ({ ...tab }));
+        return tabs
+          .filter(tab => active === undefined || tab.active === active)
+          .map(tab => ({ ...tab }));
       },
       async get(id) {
         const tab = tabs.find(item => item.id === id);
@@ -70,9 +95,17 @@ test("repeated pressure selects one explicit background ID at a time, oldest fir
 
 test("skip protected, loading, already discarded and unidentifiable tabs", async () => {
   const exclusions = [
-    { active: true }, { highlighted: true }, { splitViewId: 0 }, { pinned: true }, { audible: true },
-    { discarded: true }, { autoDiscardable: false }, { status: "loading" },
-    { pendingUrl: "https://example.org/" }, { id: undefined }, { id: -1 },
+    { active: true },
+    { highlighted: true },
+    { splitViewId: 0 },
+    { pinned: true },
+    { audible: true },
+    { discarded: true },
+    { autoDiscardable: false },
+    { status: "loading" },
+    { pendingUrl: "https://example.org/" },
+    { id: undefined },
+    { id: -1 },
   ];
   const app = extension(exclusions.map((fields, id) => background(id, fields)));
   assert.equal(await app.reclaim(), false);
@@ -80,7 +113,14 @@ test("skip protected, loading, already discarded and unidentifiable tabs", async
 });
 
 test("skip a candidate that became visible or disappeared after the query", async () => {
-  for (const beforeGet of [tab => { tab.active = true; }, () => { throw new Error("closed"); }]) {
+  for (const beforeGet of [
+    tab => {
+      tab.active = true;
+    },
+    () => {
+      throw new Error("closed");
+    },
+  ]) {
     const app = extension([background(1)], { beforeGet });
     assert.equal(await app.reclaim(), false);
     assert.deepEqual(app.discarded, []);

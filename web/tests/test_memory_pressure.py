@@ -9,8 +9,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from browser import (
-    Desktop, IDLE_SLEEP_AFTER, MemoryPressure, PRESSURE_SLEEP_AFTER, Slot,
-    STALLED_MEMORY_CHECKS, Viewer, memory_pressure,
+    Desktop,
+    IDLE_SLEEP_AFTER,
+    MemoryPressure,
+    PRESSURE_SLEEP_AFTER,
+    Slot,
+    STALLED_MEMORY_CHECKS,
+    Viewer,
+    memory_pressure,
 )
 from chrome_session import ChromeSession, HEADER
 
@@ -36,7 +42,9 @@ class MemoryPressureTests(unittest.TestCase):
             self.assertEqual(memory_pressure(proc, cgroup), MemoryPressure.NORMAL)
             (parent / "memory.stat").write_text("inactive_file 50000\n")
             self.assertEqual(memory_pressure(proc, cgroup), MemoryPressure.HIGH)
-            (parent / "memory.pressure").write_text("full avg10=43.00 avg60=30.00 avg300=12.00 total=123\n")
+            (parent / "memory.pressure").write_text(
+                "full avg10=43.00 avg60=30.00 avg300=12.00 total=123\n"
+            )
             self.assertEqual(memory_pressure(proc, cgroup), MemoryPressure.STALLED)
 
 
@@ -54,7 +62,7 @@ class ReclaimProtocolTests(unittest.IsolatedAsyncioTestCase):
 
         async def command(action, response):
             task = asyncio.create_task(session.command(action))
-            size, = HEADER.unpack(await asyncio.wait_for(reader.readexactly(HEADER.size), 1))
+            (size,) = HEADER.unpack(await asyncio.wait_for(reader.readexactly(HEADER.size), 1))
             request = json.loads(await reader.readexactly(size))
             self.assertEqual(request["action"], action)
             if response is None:
@@ -136,7 +144,8 @@ class WorkspaceRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
         async def activity(_action):
             request = SimpleNamespace(
-                method="GET", headers={"X-Ave-Device": "a" * 32},
+                method="GET",
+                headers={"X-Ave-Device": "a" * 32},
                 match_info={"sid": "b" * 32, "action": "view-status"},
             )
             self.assertEqual((await self.slot.request(request)).status, 200)

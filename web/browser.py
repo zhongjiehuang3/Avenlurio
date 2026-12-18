@@ -69,8 +69,11 @@ def memory_stall(path):
 def cgroup_memory_pressure(proc, cgroup_root):
     level = MemoryPressure.NORMAL
     with contextlib.suppress(OSError, StopIteration):
-        path = next(line[3:] for line in (proc / "self/cgroup").read_text().splitlines()
-                    if line.startswith("0::"))
+        path = next(
+            line[3:]
+            for line in (proc / "self/cgroup").read_text().splitlines()
+            if line.startswith("0::")
+        )
         group = cgroup_root / path.lstrip("/")
         for directory in (group, *group.parents):
             if directory == cgroup_root:
@@ -83,17 +86,24 @@ def cgroup_memory_pressure(proc, cgroup_root):
                     continue
                 pressure = memory_stall(directory / "memory.pressure")
                 usage = int((directory / "memory.current").read_text())
-                stats = dict(line.split() for line in (directory / "memory.stat").read_text().splitlines())
+                stats = dict(
+                    line.split() for line in (directory / "memory.stat").read_text().splitlines()
+                )
                 working_set = usage - int(stats.get("inactive_file", 0))
                 if pressure == MemoryPressure.STALLED:
                     return pressure
-                if pressure == MemoryPressure.HIGH or working_set * 100 >= min(limits) * RECLAIM_AT_PERCENT:
+                if (
+                    pressure == MemoryPressure.HIGH
+                    or working_set * 100 >= min(limits) * RECLAIM_AT_PERCENT
+                ):
                     level = MemoryPressure.HIGH
     return level
 
 
 def memory_pressure(proc=Path("/proc"), cgroup_root=CGROUP_ROOT):
-    pressure = max(memory_stall(proc / "pressure/memory"), cgroup_memory_pressure(proc, cgroup_root))
+    pressure = max(
+        memory_stall(proc / "pressure/memory"), cgroup_memory_pressure(proc, cgroup_root)
+    )
     if pressure == MemoryPressure.NORMAL:
         with contextlib.suppress(OSError, ValueError, StopIteration, IndexError):
             lines = (proc / "meminfo").read_text().splitlines()
@@ -171,13 +181,19 @@ class Desktop:
         index = self.data / "files.json"
         if index.is_file():
             self.files = {
-                key: file for key, file in json.loads(index.read_text(encoding="utf-8")).items()
+                key: file
+                for key, file in json.loads(index.read_text(encoding="utf-8")).items()
                 if SESSION_ID.fullmatch(key) and (self.data / key).is_file()
             }
         authority = self.runtime / "Xauthority"
         authority.touch(mode=0o600)
         xauth = await asyncio.create_subprocess_exec(
-            "xauth", "-q", "-f", str(authority), "source", "-",
+            "xauth",
+            "-q",
+            "-f",
+            str(authority),
+            "source",
+            "-",
             stdin=asyncio.subprocess.PIPE,
         )
         await xauth.communicate(f"add {self.display_name} . {secrets.token_hex(16)}\n".encode())
@@ -185,23 +201,44 @@ class Desktop:
             raise RuntimeError("could not configure X authentication")
         env = {**os.environ, "DISPLAY": self.display_name, "XAUTHORITY": str(authority)}
         self.xvnc = await asyncio.create_subprocess_exec(
-            "Xtigervnc", self.display_name, "-auth", str(authority),
+            "Xtigervnc",
+            self.display_name,
+            "-auth",
+            str(authority),
             # Start within the viewer's normal pixel budget, even before it resizes.
-            "-geometry", "854x480", "-depth", "24",
+            "-geometry",
+            "854x480",
+            "-depth",
+            "24",
             "-FrameRate=60",
-            "-nolisten", "tcp", "-rfbport", "-1",
-            "-rfbunixpath", str(self.socket),
-            "-SecurityTypes", "None", "-AcceptCutText=0", "-SendCutText=0",
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            "-nolisten",
+            "tcp",
+            "-rfbport",
+            "-1",
+            "-rfbunixpath",
+            str(self.socket),
+            "-SecurityTypes",
+            "None",
+            "-AcceptCutText=0",
+            "-SendCutText=0",
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
         )
         await wait_for_socket(self.xvnc, self.socket)
         self.window_manager = await asyncio.create_subprocess_exec(
-            "openbox", "--sm-disable", "--config-file", str(Path(__file__).with_name("openbox.xml")), env=env,
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            "openbox",
+            "--sm-disable",
+            "--config-file",
+            str(Path(__file__).with_name("openbox.xml")),
+            env=env,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
         )
         self.services = DesktopServices(self.runtime, self.data, env)
         await self.services.start()
-        self.chrome = ChromeSession(self.runtime, self.data, self.services.env, self.options, self.chrome_event)
+        self.chrome = ChromeSession(
+            self.runtime, self.data, self.services.env, self.options, self.chrome_event
+        )
         await self.chrome.start()
 
     def notify_tab_change(self):
@@ -266,7 +303,11 @@ class Desktop:
 
     async def current_page_url(self):
         url = await self.chrome.command("current-page")
-        return url if isinstance(url, str) and http_url(url) and len(url.encode()) <= PAGE_URL_LIMIT else None
+        return (
+            url
+            if isinstance(url, str) and http_url(url) and len(url.encode()) <= PAGE_URL_LIMIT
+            else None
+        )
 
     async def restore_window(self):
         return await self.chrome.command("restore-window") is True
@@ -315,8 +356,12 @@ class Desktop:
 async def display(request, desktop):
     reader, writer = await asyncio.open_unix_connection(desktop.socket)
     ws = web.WebSocketResponse(
-        heartbeat=25, protocols=("binary",), max_msg_size=4 * 1024 * 1024, compress=False,
+        heartbeat=25,
+        protocols=("binary",),
+        max_msg_size=4 * 1024 * 1024,
+        compress=False,
     )
+
     async def screen():
         while data := await reader.read(65536):
             await ws.send_bytes(data)
@@ -346,7 +391,9 @@ async def display(request, desktop):
 
 
 async def tab_counts(request, desktop):
-    ws = web.WebSocketResponse(heartbeat=25, protocols=("binary",), max_msg_size=1024, compress=False)
+    ws = web.WebSocketResponse(
+        heartbeat=25, protocols=("binary",), max_msg_size=1024, compress=False
+    )
     await ws.prepare(request)
     changed = asyncio.Event()
     desktop.tab_changes.add(changed)
@@ -394,7 +441,9 @@ class Slot:
     def has_saved_workspace(self, sid):
         if self.workspace:
             return self.workspace.sid == sid and not self.workspace.claim_expired()
-        return any((area / sid / "profile" / "Default").is_dir() for area in (self.state, self.cache))
+        return any(
+            (area / sid / "profile" / "Default").is_dir() for area in (self.state, self.cache)
+        )
 
     async def start(self, sid, options, *, resume=False, reuse=False):
         async with self.lock:
@@ -420,7 +469,13 @@ class Slot:
                         shutil.move(self.cache / sid, data)
                     claim_by = int(time.time()) + CLAIM_TIME if fresh else None
                     self.save(Workspace(sid, options, claim_by))
-                desktop = Desktop(self.runtime / sid, data, self.display_name, self.history, self.workspace.options)
+                desktop = Desktop(
+                    self.runtime / sid,
+                    data,
+                    self.display_name,
+                    self.history,
+                    self.workspace.options,
+                )
                 await desktop.start()
             except (OSError, RuntimeError, ValueError) as error:
                 logging.error("Browser did not start: %.2400s", error)
@@ -474,7 +529,10 @@ class Slot:
                     return
                 if downloads_active is False and desktop.idle_long_enough(pressure):
                     await self.stop_desktop()
-                    logging.info("Put the disconnected browser workspace to sleep (memory: %s)", pressure.name)
+                    logging.info(
+                        "Put the disconnected browser workspace to sleep (memory: %s)",
+                        pressure.name,
+                    )
                     return
             if pressure == MemoryPressure.NORMAL:
                 desktop.stalled_memory_checks = 0
@@ -487,11 +545,15 @@ class Slot:
                 return
             desktop.stalled_memory_checks += 1
             now = time.monotonic()
-            if (desktop.stalled_memory_checks >= STALLED_MEMORY_CHECKS
-                    and now - self.last_memory_recovery >= RECOVERY_COOLDOWN
-                    and not desktop.partial_download()):
+            if (
+                desktop.stalled_memory_checks >= STALLED_MEMORY_CHECKS
+                and now - self.last_memory_recovery >= RECOVERY_COOLDOWN
+                and not desktop.partial_download()
+            ):
                 self.last_memory_recovery = now
-                logging.warning("Recycling unresponsive Chrome workspace after sustained memory stalls")
+                logging.warning(
+                    "Recycling unresponsive Chrome workspace after sustained memory stalls"
+                )
                 await self.stop_desktop()
 
     async def maintain(self):
@@ -506,10 +568,15 @@ class Slot:
             raise web.HTTPNotFound()
         if device is not None and not SESSION_ID.fullmatch(device):
             raise web.HTTPBadRequest()
-        if action in {"start", "start-chrome", "resume-chrome", "open-chrome"} and request.method == "POST":
+        if (
+            action in {"start", "start-chrome", "resume-chrome", "open-chrome"}
+            and request.method == "POST"
+        ):
             options = await start_options(request)
             reuse = action == "open-chrome"
-            active_sid, created = await self.start(sid, options, resume=action == "resume-chrome", reuse=reuse)
+            active_sid, created = await self.start(
+                sid, options, resume=action == "resume-chrome", reuse=reuse
+            )
             if reuse:
                 return web.json_response({"sid": active_sid, "created": created})
             return web.Response(status=200)
@@ -591,8 +658,10 @@ class Slot:
                 name = quote(file["name"], safe="")
                 return web.FileResponse(
                     desktop.data / action,
-                    headers={"Content-Type": "application/octet-stream",
-                             "Content-Disposition": f"attachment; filename*=UTF-8''{name}"},
+                    headers={
+                        "Content-Type": "application/octet-stream",
+                        "Content-Disposition": f"attachment; filename*=UTF-8''{name}",
+                    },
                 )
         if request.method == "POST" and action == "restore-window":
             try:
@@ -600,9 +669,18 @@ class Slot:
                     return web.Response(status=204)
             except asyncio.TimeoutError:
                 pass
-            return web.json_response({"error": "Cannot restore the browser window right now."}, status=422)
-        if request.method == "POST" and action in {"history", "delete-history", "delete-downloads",
-                                                   "navigate", "restore-page", "text", "input-method"}:
+            return web.json_response(
+                {"error": "Cannot restore the browser window right now."}, status=422
+            )
+        if request.method == "POST" and action in {
+            "history",
+            "delete-history",
+            "delete-downloads",
+            "navigate",
+            "restore-page",
+            "text",
+            "input-method",
+        }:
             data = await request.json()
             if not isinstance(data, dict):
                 raise web.HTTPBadRequest()
@@ -615,20 +693,27 @@ class Slot:
                     raise web.HTTPNotFound()
             if action == "delete-downloads":
                 file_id = data.get("id")
-                if "id" not in data or (file_id is not None
-                                        and (not isinstance(file_id, str) or not SESSION_ID.fullmatch(file_id))):
+                if "id" not in data or (
+                    file_id is not None
+                    and (not isinstance(file_id, str) or not SESSION_ID.fullmatch(file_id))
+                ):
                     raise web.HTTPBadRequest()
                 try:
                     desktop.delete_downloads(file_id)
                     return web.Response(status=204)
                 except OSError as error:
                     logging.error("Could not delete browser downloads: %s", error)
-                    return web.json_response({"error": "Some downloads could not be deleted. Please try again."}, status=422)
+                    return web.json_response(
+                        {"error": "Some downloads could not be deleted. Please try again."},
+                        status=422,
+                    )
             if action in {"history", "delete-history"}:
                 key = "before" if action == "history" else "id"
                 visit_id = data.get(key)
-                if key not in data or (visit_id is not None and
-                                       (type(visit_id) is not int or not 0 < visit_id <= MAX_VISIT_ID)):
+                if key not in data or (
+                    visit_id is not None
+                    and (type(visit_id) is not int or not 0 < visit_id <= MAX_VISIT_ID)
+                ):
                     raise web.HTTPBadRequest()
                 try:
                     if action == "history":
@@ -637,7 +722,12 @@ class Slot:
                     return web.Response(status=204)
                 except sqlite3.Error as error:
                     logging.error("Could not access browsing history: %s", error)
-                    return web.json_response({"error": "Browsing history is temporarily unavailable. Please try again later."}, status=422)
+                    return web.json_response(
+                        {
+                            "error": "Browsing history is temporarily unavailable. Please try again later."
+                        },
+                        status=422,
+                    )
             if action in {"text", "input-method"}:
                 try:
                     if action == "input-method":
@@ -649,7 +739,10 @@ class Slot:
                     await desktop.services.paste(text, data.get("submit") is True)
                     return web.Response(status=204)
                 except (OSError, RuntimeError, asyncio.TimeoutError):
-                    return web.json_response({"error": "Chinese input is temporarily unavailable. Please try again."}, status=422)
+                    return web.json_response(
+                        {"error": "Chinese input is temporarily unavailable. Please try again."},
+                        status=422,
+                    )
             url = data.get("url")
             if not http_url(url):
                 raise web.HTTPBadRequest()
@@ -658,7 +751,9 @@ class Slot:
             else:
                 opened = await desktop.navigate(url)
             if not opened:
-                return web.json_response({"error": "Page not loaded. Check the remote browser."}, status=422)
+                return web.json_response(
+                    {"error": "Page not loaded. Check the remote browser."}, status=422
+                )
             return web.Response(status=204)
         raise web.HTTPNotFound()
 
@@ -667,7 +762,9 @@ class Slot:
         return web.json_response({"state": state})
 
     def summary_state(self):
-        if self.lock.locked() or (self.workspace is not None and self.workspace.claim_by is not None):
+        if self.lock.locked() or (
+            self.workspace is not None and self.workspace.claim_by is not None
+        ):
             return "busy"
         desktop = self.desktop
         if desktop is None:

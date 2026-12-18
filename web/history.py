@@ -40,9 +40,14 @@ class BrowsingHistory:
                 "WHERE id < COALESCE(?, ?) ORDER BY id DESC LIMIT ?",
                 (before, MAX_VISIT_ID, PAGE_SIZE + 1),
             ).fetchall()
-        entries = [{"id": visit_id, "url": url, "visitedAt": visited_at}
-                   for visit_id, url, visited_at in rows[:PAGE_SIZE]]
-        return {"entries": entries, "nextBefore": entries[-1]["id"] if len(rows) > PAGE_SIZE else None}
+        entries = [
+            {"id": visit_id, "url": url, "visitedAt": visited_at}
+            for visit_id, url, visited_at in rows[:PAGE_SIZE]
+        ]
+        return {
+            "entries": entries,
+            "nextBefore": entries[-1]["id"] if len(rows) > PAGE_SIZE else None,
+        }
 
     def delete(self, visit_id):
         with self.connect() as db:

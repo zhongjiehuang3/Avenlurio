@@ -2,6 +2,8 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
+Avenlurio (Ave) lets you control a remote Chrome workspace from a browser. Each server keeps an independent workspace that you can resume from another device.
+
 Open [Ave](https://avenlurio.zhongjiehuang.com/) in Chrome. The sign-in form starts in English (UK). Choose **简体中文** to use Chinese for the controls and the remote browser. The tab remembers the choice for the session. Switching the interface leaves the active Chrome profile and its contents intact.
 
 ## Using a workspace
@@ -34,6 +36,24 @@ Each desktop runs Chrome, Fcitx, PulseAudio and TigerVNC on a private Unix socke
 Normal mode allows up to 60 updates per second with light compression and a viewport budget of 854 × 480 pixels. Foreground connections sample the round trip every three seconds. A route probe of 1.5 seconds, two round trips of at least 200 ms, or one of at least 1.2 seconds triggers incremental requests. Clicks and keystrokes request a frame sooner. Low-bandwidth mode targets 540 × 300 pixels with room for narrow windows. Pointer moves are coalesced every 50 ms. Keys and wheel events are immediate and dragging keeps its usual frequency. Update both `viewer` and `app` together.
 
 Video mode negotiates `ave-video-v1` on the display connection. The server reads a private socket, reuses one raw frame buffer and streams blocks to single-threaded FFmpeg and libx264 without recording. Both nodes target 12 fps and 44 kbit/s with a maximum edge of 512 pixels and up to four unacknowledged frames. The display size stays fixed and pointer coordinates map back to the desktop. The WebCodecs client grows the receive buffer as needed and releases the canvas and decoder on disconnect. Update both gateways, `motion.py` and bundled noVNC together.
+
+## Local checks
+
+Use Python 3, Node.js and GCC on Linux. From the repository root, create a virtual environment, install the gateway dependencies and run the tests.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -r web/requirements.txt
+(
+  cd web
+  python3 -m unittest discover -s tests
+  node --test tests/*.mjs tests/*.cjs
+  gcc -Wall -Wextra -pthread -fsyntax-only chrome_host.c
+)
+```
+
+These checks exercise the gateway, workspace and browser logic. A full remote desktop also needs the system services described below.
 
 ## Installation and maintenance
 

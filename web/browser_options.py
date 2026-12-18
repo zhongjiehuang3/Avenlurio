@@ -16,8 +16,9 @@ class BrowserOptions:
 
     @classmethod
     def for_client(cls, request, language):
-        mobile = (request.headers.get("Sec-CH-UA-Mobile") == "?1"
-                  or bool(MOBILE_AGENT.search(request.headers.get("User-Agent", ""))))
+        mobile = request.headers.get("Sec-CH-UA-Mobile") == "?1" or bool(
+            MOBILE_AGENT.search(request.headers.get("User-Agent", ""))
+        )
         return cls(language, mobile)
 
 

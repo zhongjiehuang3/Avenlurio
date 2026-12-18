@@ -3,6 +3,7 @@
 Keep keyboard/pointer events on the existing viewer. Only this gateway talks
 raw RFB to the worker, and only H.264 rectangles cross the public connection.
 """
+
 import asyncio
 import contextlib
 import logging
@@ -62,7 +63,9 @@ def pointer(message, source, target):
     def convert(pos, src, dst):
         return min(src - 1, round(pos * (src - 1) / (dst - 1)))
 
-    return struct.pack(">BBHH", 5, mask, convert(x, source[0], target[0]), convert(y, source[1], target[1]))
+    return struct.pack(
+        ">BBHH", 5, mask, convert(x, source[0], target[0]), convert(y, source[1], target[1])
+    )
 
 
 async def negotiate(reader, client):
@@ -106,11 +109,11 @@ async def read_screen(reader, src, pixels=None):
             raise StreamError("unexpected framebuffer bounds")
         if w == width:
             start = y * width * 4
-            await reader.read_into(pixels[start:start + w * h * 4])
+            await reader.read_into(pixels[start : start + w * h * 4])
         else:
             for row in range(h):
                 start = ((y + row) * width + x) * 4
-                await reader.read_into(pixels[start:start + w * 4])
+                await reader.read_into(pixels[start : start + w * 4])
     if area != width * height:
         raise StreamError("incomplete desktop")
     return pixels
@@ -119,21 +122,62 @@ async def read_screen(reader, src, pixels=None):
 async def write_frame(stream, pixels):
     # A single write can leave a second full framebuffer in the pipe transport.
     for start in range(0, len(pixels), 65536):
-        stream.write(pixels[start:start + 65536])
+        stream.write(pixels[start : start + 65536])
         await stream.drain()
 
 
 async def encoder(src, dst):
     return await asyncio.create_subprocess_exec(
-        "ffmpeg", "-hide_banner", "-loglevel", "quiet", "-nostdin",
-        "-f", "rawvideo", "-pixel_format", "rgb0", "-video_size", "%dx%d" % src,
-        "-framerate", str(FPS), "-i", "pipe:0", "-an", "-filter_threads", "1",
-        "-vf", "scale=%d:%d:flags=fast_bilinear,format=yuv420p" % dst,
-        "-c:v", "libx264", "-threads", "1", "-preset", "veryfast", "-tune", "zerolatency",
-        "-profile:v", "baseline", "-level:v", "3.0", "-b:v", "44k", "-maxrate", "48k",
-        "-bufsize", "24k", "-g", "90", "-x264-params", "repeat-headers=1:scenecut=0",
-        "-map", "0:v", "-f", "tee", "[f=h264:flush_packets=1]pipe:1|[f=framecrc:flush_packets=1]pipe:2",
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "quiet",
+        "-nostdin",
+        "-f",
+        "rawvideo",
+        "-pixel_format",
+        "rgb0",
+        "-video_size",
+        "%dx%d" % src,
+        "-framerate",
+        str(FPS),
+        "-i",
+        "pipe:0",
+        "-an",
+        "-filter_threads",
+        "1",
+        "-vf",
+        "scale=%d:%d:flags=fast_bilinear,format=yuv420p" % dst,
+        "-c:v",
+        "libx264",
+        "-threads",
+        "1",
+        "-preset",
+        "veryfast",
+        "-tune",
+        "zerolatency",
+        "-profile:v",
+        "baseline",
+        "-level:v",
+        "3.0",
+        "-b:v",
+        "44k",
+        "-maxrate",
+        "48k",
+        "-bufsize",
+        "24k",
+        "-g",
+        "90",
+        "-x264-params",
+        "repeat-headers=1:scenecut=0",
+        "-map",
+        "0:v",
+        "-f",
+        "tee",
+        "[f=h264:flush_packets=1]pipe:1|[f=framecrc:flush_packets=1]pipe:2",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
     )
 
 
@@ -233,13 +277,23 @@ async def serve(upstream, client):
     try:
         src, dst = await asyncio.wait_for(negotiate(reader, client), 12)
         window = Window()
-        tasks = [asyncio.create_task(controls(client, upstream, window, src, dst)),
-                 asyncio.create_task(video(reader, client, window, src, dst))]
+        tasks = [
+            asyncio.create_task(controls(client, upstream, window, src, dst)),
+            asyncio.create_task(video(reader, client, window, src, dst)),
+        ]
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
             task.result()
-    except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, StreamError) as e:
-        logging.warning("Video stream ended (%s)", str(e) if isinstance(e, StreamError) else type(e).__name__)
+    except (
+        OSError,
+        asyncio.TimeoutError,
+        asyncio.IncompleteReadError,
+        asyncio.LimitOverrunError,
+        StreamError,
+    ) as e:
+        logging.warning(
+            "Video stream ended (%s)", str(e) if isinstance(e, StreamError) else type(e).__name__
+        )
     finally:
         for task in tasks:
             task.cancel()

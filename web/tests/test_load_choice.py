@@ -1,4 +1,5 @@
 """Automatic placement checks without opening a real browser."""
+
 import json
 import time
 import unittest

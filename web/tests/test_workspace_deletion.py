@@ -32,7 +32,11 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
         slot.save(Workspace(self.sid, BrowserOptions()))
         slot.lock = asyncio.Lock()
         desktop = self.desktop = slot.desktop = Desktop(
-            slot.runtime / self.sid, slot.state / self.sid, ":81", slot.history, slot.workspace.options,
+            slot.runtime / self.sid,
+            slot.state / self.sid,
+            ":81",
+            slot.history,
+            slot.workspace.options,
         )
         self.history_url = "https://example.org/saved"
         slot.history.record(self.history_url)
@@ -43,7 +47,11 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
         for file_id in (self.first, self.second):
             file = desktop.data / file_id
             file.write_bytes(b"download")
-            desktop.files[file_id] = {"id": file_id, "name": f"{file_id[0]}.txt", "size": file.stat().st_size}
+            desktop.files[file_id] = {
+                "id": file_id,
+                "name": f"{file_id[0]}.txt",
+                "size": file.stat().st_size,
+            }
         write_json(desktop.data / "files.json", desktop.files)
         (desktop.data / "profile").mkdir()
         (desktop.data / "profile" / "Preferences").write_text("{}", encoding="utf-8")
@@ -54,11 +62,14 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
         await upstream.start_server()
         self.addAsyncCleanup(upstream.close)
         gateway = self.gateway = Gateway(
-            "de", {"session_key": "1" * 64, "salt": "2" * 32, "digest": "3" * 64, "peer_token": "4" * 32},
+            "de",
+            {"session_key": "1" * 64, "salt": "2" * 32, "digest": "3" * 64, "peer_token": "4" * 32},
             state=state,
         )
         gateway.destination = lambda sid, node, slot, action, device: (
-            upstream.session, upstream.make_url(f"/{sid}/{action}"), {"X-Ave-Device": device},
+            upstream.session,
+            upstream.make_url(f"/{sid}/{action}"),
+            {"X-Ave-Device": device},
         )
         public = web.Application()
         public.router.add_post("/api/clear-workspace", gateway.clear_workspace)
@@ -68,9 +79,12 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.client.close)
 
     async def post(self, path, data, *, device=None, origin=ORIGIN, cookie=True):
-        ticket = self.gateway.issue_ticket(SessionTicket(self.sid, "de", "1", device or self.device), 120)
-        async with self.client.post(path, json=data, headers={"Origin": origin},
-                                    cookies={COOKIE: ticket} if cookie else {}) as response:
+        ticket = self.gateway.issue_ticket(
+            SessionTicket(self.sid, "de", "1", device or self.device), 120
+        )
+        async with self.client.post(
+            path, json=data, headers={"Origin": origin}, cookies={COOKIE: ticket} if cookie else {}
+        ) as response:
             return response.status, response.cookies
 
     async def test_downloads_removes_data_and_updates_file_index(self):
@@ -78,7 +92,11 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
         status, _ = await self.post(path, {"server": 1, "id": "invalid"})
         self.assertEqual(status, 400)
 
-        for file_id, expected in ((self.first, {self.second}), (self.first, {self.second}), (None, set())):
+        for file_id, expected in (
+            (self.first, {self.second}),
+            (self.first, {self.second}),
+            (None, set()),
+        ):
             status, _ = await self.post(path, {"server": 1, "id": file_id})
             self.assertEqual(status, 204)
             self.assertEqual(set(self.desktop.files), expected)
@@ -103,10 +121,17 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(json.loads(index.read_text())), {self.second})
 
     async def test_delete_requires_same_server_and_controlling_session(self):
-        paths = ("/api/clear-workspace", "/api/session/delete-downloads", "/api/session/delete-history")
+        paths = (
+            "/api/clear-workspace",
+            "/api/session/delete-downloads",
+            "/api/session/delete-history",
+        )
         for path in paths:
-            for changes, expected in (({"cookie": False}, 401), ({"origin": "https://example.org"}, 403),
-                                      ({"device": "c" * 32}, 409)):
+            for changes, expected in (
+                ({"cookie": False}, 401),
+                ({"origin": "https://example.org"}, 403),
+                ({"device": "c" * 32}, 409),
+            ):
                 status, _ = await self.post(path, {"server": 1, "id": None}, **changes)
                 self.assertEqual(status, expected)
             status, _ = await self.post(path, {"server": 2, "id": None})
