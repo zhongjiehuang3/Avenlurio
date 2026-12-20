@@ -315,7 +315,7 @@ case "${2:-}" in
         printf '%s\n' "$1" > "$config/node"
         install -d -m 0755 "$prefix/static" "$prefix/chrome-policies"
         install -m 0644 app.py motion.py auth.py browser.py browser_options.py chrome_session.py \
-            desktop.py history.py openbox.xml "$prefix/"
+            desktop.py history.py uploads.py openbox.xml "$prefix/"
         install -m 0644 policies/ave.json chrome-policies/ave-chrome.json "$prefix/chrome-policies/"
         install -m 0644 static/index.html static/language.js static/ave.css static/ave.js static/stream.js static/audio.js \
             static/microphone.js static/microphone-worklet.js "$prefix/static/"

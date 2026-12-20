@@ -226,6 +226,25 @@ dialog::backdrop { background: #060910a8; }
 .data-status { margin: 0.35rem 0 0; }
 .data-status:empty { display: none; }
 .data-section button:disabled { cursor: default; }
+#upload-target {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 0.55rem;
+  padding: 0.9rem; border-radius: 12px; margin: 0.65rem 0;
+  background: #162a2d; border: 1px dashed #5c9187;
+}
+#upload-target.drag { border-color: var(--accent); background: #254740; }
+#upload-target small { margin-left: auto; }
+#upload-pick, #upload-progress { display: flex; align-items: center; gap: 0.5rem; }
+#upload-progress progress { flex: 1; accent-color: var(--accent); }
+#uploads li { grid-template-columns:minmax(0, 1fr) auto auto; }
+#uploads span { min-width: 0; overflow-wrap: anywhere; flex: 1; }
+#uploads small { color: var(--muted); white-space: nowrap; }
+.upload-help { font-size: 0.88rem; color: var(--muted); margin: 0.55rem 0 0; }
+#upload-target span, #upload-target small { font-size: 0.85rem; color: var(--muted); }
+@media (pointer: coarse) {
+  #upload-target span { display: none; }
+  #upload-target small { margin: 0; }
+  #data-dialog button { min-height: 44px; }
+}
 #clear-workspace { margin-right: auto; color: #ffb3ab; }
 
 #quick-sites { position: relative; }

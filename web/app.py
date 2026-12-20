@@ -78,6 +78,9 @@ ROUTES = {
     "resume-chrome": "POST",
     "current-page": "GET",
     "restore-page": "POST",
+    "upload": "GET",
+    "uploads": "GET",
+    "delete-uploads": "POST",
     "downloads": "GET",
     "navigate": "POST",
     "text": "POST",
@@ -857,7 +860,7 @@ class Gateway:
             raise web.HTTPNotFound()
         self.check_device(device)
         client, url, headers = self.destination(sid, node, slot, action, device)
-        if action in STREAMS:
+        if action in STREAMS or action == "upload":
             task = asyncio.current_task()
             streams = self.device_streams.setdefault(device, set())
             streams.add(task)
@@ -928,12 +931,22 @@ class Gateway:
             "restore-page",
         }:
             raise web.HTTPNotFound()
-        if request.method == "POST" or action in STREAMS:
+        if request.method == "POST" or action in STREAMS or action == "upload":
             self.origin(request)
         session = self.session(request)
         if not session.device:
             raise web.HTTPUnauthorized()
-        if request.method == "POST" and action in {"history", "delete-history", "delete-downloads"}:
+        if (
+            action in {"upload", "uploads", "delete-uploads"}
+            and request.query.get("node") != session.node
+        ):
+            return self.server_changed()
+        if request.method == "POST" and action in {
+            "history",
+            "delete-history",
+            "delete-downloads",
+            "delete-uploads",
+        }:
             if not await self.server_matches(request, session.node):
                 return self.server_changed()
         return await self.forward(

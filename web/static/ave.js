@@ -380,6 +380,7 @@ function setConnected(value) {
     microphone.resumeConnection();
   }
   if (!value) {
+    closeData();
     stopDisplayWatch?.();
     stopDisplayWatch = undefined;
     disconnectTabCount();
@@ -835,6 +836,143 @@ byId("text-form").addEventListener("submit", async (event) => {
   }
 });
 
+const uploadTarget = byId("upload-target");
+const picker = byId("upload-files");
+const uploadStatus = byId("uploads-status");
+const progress = byId("upload-progress");
+const limitMessage = "Up to 4 files · 32 MiB total";
+
+function uploadRow(file) {
+  const row = document.createElement("li");
+  const name = document.createElement("span");
+  name.textContent = file.name;
+  name.dir = "auto";
+  const size = document.createElement("small");
+  size.textContent = file.size < 1024 ? file.size + " B" : (file.size / 1024 / 1024).toFixed(2) + " MiB";
+  const remove = Object.assign(document.createElement("button"), { type: "button", textContent: t("Delete") });
+  remove.setAttribute("aria-label", t("Delete {0}", file.name));
+  remove.addEventListener("click", () => syncUploads(file.id));
+  row.append(name, size, remove);
+  return row;
+}
+
+// Only a single slice is in flight. Each acknowledgement comes from the display host.
+function sendFile(file, view, report) {
+  const url = workspaceUrl("/api/session/upload");
+  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(url, "binary");
+    socket.binaryType = "arraybuffer";
+    const signal = view.controller.signal;
+    const abort = () => finish("Upload cancelled.");
+    let offset = 0, timer, ended = false;
+    function finish(error) {
+      if (ended) return;
+      ended = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
+      view.abortUpload = undefined;
+      socket.close();
+      if (error) reject(new Error(t(error)));
+      else resolve();
+    }
+    const failed = () => finish("Upload interrupted. Try again.");
+    function resetTimeout() {
+      clearTimeout(timer);
+      timer = setTimeout(failed, 40000);
+    }
+    resetTimeout();
+    signal.addEventListener("abort", abort, { once: true });
+    view.abortUpload = abort;
+    socket.onclose = socket.onerror = failed;
+    socket.onopen = () => {
+      if (!ended) socket.send(new TextEncoder().encode(JSON.stringify({ name: file.name, size: file.size })));
+    };
+    socket.onmessage = ({ data }) => {
+      if (ended) return;
+      resetTimeout();
+      const ack = new TextDecoder().decode(data);
+      if (ack === "done") return offset === file.size ? finish() : failed();
+      if (ack === "full") return finish(limitMessage);
+      if (ack === "invalid") return finish("Choose a shorter filename without slashes, hidden prefixes or control characters.");
+      if (ack !== "ready" && ack !== "next") return failed();
+      report(file.size ? Math.floor(offset * 100 / file.size) : 100);
+      if (offset < file.size) {
+        const end = Math.min(offset + 256 * 1024, file.size);
+        socket.send(file.slice(offset, end));
+        offset = end;
+      }
+    };
+  });
+}
+
+async function syncUploads(deleteId, files = []) {
+  const view = dataView;
+  if (!view || view.uploading || !connected || switching || ending) return;
+  view.uploading = true;
+  const list = byId("uploads");
+  const signal = view.controller.signal;
+  const buttons = () => [byId("uploads-clear"), byId("upload-pick"), ...list.querySelectorAll("button")];
+  buttons().forEach(button => { button.disabled = true; });
+  updateClearWorkspaceButton();
+  uploadStatus.textContent = "";
+  try {
+    if (files.length) {
+      const total = [...view.uploads, ...files].reduce((sum, f) => sum + f.size, 0);
+      if (files.length + view.uploads.length > 4 || total > 32 * 1024 * 1024) throw Error(t(limitMessage));
+      progress.hidden = false;
+      for (const [i, file] of files.entries()) {
+        if (signal.aborted) return;
+        await sendFile(file, view, percent => {
+          progress.querySelector("progress").value = (i * 100 + percent) / files.length;
+          uploadStatus.textContent = t("Uploading {0} of {1} · {2}%", i + 1, files.length, percent);
+        });
+      }
+      if (dataView === view) uploadStatus.textContent = t("Uploaded to the remote Uploads folder.");
+    } else if (deleteId !== undefined) {
+      await request("/api/session/delete-uploads", { server: view.server, id: deleteId }, signal);
+    }
+  } catch (error) {
+    if (dataView === view) uploadStatus.textContent = error.message;
+  } finally {
+    if (dataView === view) {
+      progress.hidden = true;
+      try {
+        view.uploads = await request("/api/session/uploads", undefined, signal);
+        if (dataView === view) list.replaceChildren(...view.uploads.map(uploadRow));
+      } catch (error) {
+        if (dataView === view) uploadStatus.textContent = error.message;
+      }
+      if (dataView === view) {
+        view.uploading = false;
+        buttons().forEach(button => { button.disabled = false; });
+        byId("uploads-clear").disabled = !list.childElementCount;
+        updateClearWorkspaceButton();
+      }
+    }
+  }
+}
+byId("upload-pick").addEventListener("click", () => picker.click());
+picker.addEventListener("change", () => {
+  const files = [...picker.files];
+  picker.value = "";
+  if (files.length) syncUploads(undefined, files);
+});
+byId("upload-cancel").addEventListener("click", () => dataView?.abortUpload?.());
+byId("uploads-clear").addEventListener("click", () => {
+  if (confirm(t("Clear all temporary uploads?"))) syncUploads(null);
+});
+uploadTarget.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  uploadTarget.classList.add("drag");
+});
+uploadTarget.addEventListener("dragleave", () => uploadTarget.classList.remove("drag"));
+uploadTarget.addEventListener("drop", (event) => {
+  event.preventDefault();
+  uploadTarget.classList.remove("drag");
+  syncUploads(undefined, [...event.dataTransfer.files]);
+});
+
 function downloadRow(file) {
   const row = document.createElement("li");
   const link = document.createElement("a");
@@ -853,7 +991,7 @@ function downloadRow(file) {
 }
 
 function updateClearWorkspaceButton() {
-  clearWorkspaceButton.disabled = !dataView || dataView.historyPending || dataView.downloadsPending;
+  clearWorkspaceButton.disabled = !dataView || dataView.historyPending || dataView.downloadsPending || dataView.uploading;
 }
 
 async function updateDownloads(deleteId) {
@@ -889,6 +1027,10 @@ async function updateDownloads(deleteId) {
 function closeData() {
   dataView?.controller.abort();
   dataView = undefined;
+  byId("uploads").replaceChildren();
+  byId("uploads-status").textContent = "";
+  byId("upload-files").value = "";
+  byId("upload-progress").hidden = true;
   byId("files").replaceChildren();
   byId("history-entries").replaceChildren();
   if (dataDialog.open) dataDialog.close();
@@ -966,12 +1108,13 @@ async function updateHistory({ more = false, deleteId } = {}) {
 dataButton.addEventListener("click", () => {
   if (!connected || switching || ending) return;
   dataView = {
-    controller: new AbortController(), server: serverId, before: null, historyPending: false, downloadsPending: false,
+    controller: new AbortController(), server: serverId, uploads: [], before: null, historyPending: false, downloadsPending: false,
   };
-  byId("data-title").textContent = t("Manage data on server {0}", serverId);
+  byId("data-title").textContent = t("Files & data · Server {0}", serverId);
   byId("history-more").hidden = true;
   closeTools();
   dataDialog.showModal();
+  syncUploads();
   updateDownloads();
   updateHistory();
 });

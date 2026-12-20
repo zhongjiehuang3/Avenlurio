@@ -18,7 +18,9 @@ Enter the shared password and select a server or leave **Automatic** selected. E
 - Enable Pinyin to enter Simplified Chinese in remote pages and the address bar. Turn it off to release the dictionary from memory. On a phone, focus the remote input first and use the text entry tool to open the local keyboard.
 - Interacting with a page starts remote audio and video. Control sound from the toolbar. If YouTube requests verification, sign in on the YouTube page. On phones, the entire window fits the screen and the tools menu groups typing, sound and data management.
 - Grant microphone access in your local browser and, when asked, on the remote site. Disconnecting or switching servers turns the microphone off.
-- Data management lets you view, reopen or delete history entries and save or delete downloads. Each workspace holds up to four files of 32 MiB each. The next person on that server can see retained history and downloads.
+- In **Files & data**, choose **Upload files** on a phone, tablet or computer. Desktop users can also drop files onto the upload area. In the remote website’s file picker, select **Uploads** and choose the file. The site receives a file only after you select it there. Uploads are limited to four files and 32 MiB combined per connection. Duplicates are numbered.
+- Cancel a transfer, delete an item or use **Clear uploads** at any time. Sign-out, a server switch or a lost display connection clears temporary uploads, including partial files. This does not recall copies already sent to a website. Chrome sessions are shared, so sign out of sensitive sites before leaving.
+- **Files & data** lets you view, reopen or delete history entries and save or delete downloads. Each workspace holds up to four files of 32 MiB each. The next person on that server can see retained history and downloads.
 - Clearing the workspace deletes history, downloads, tabs, website sessions and caches on the selected server, then signs you out. Signing out alone leaves the workspace intact. Closing the page releases control and a valid cookie lets the same browser reconnect.
 
 ## How it works

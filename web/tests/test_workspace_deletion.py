@@ -5,13 +5,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-from aiohttp import web
+from aiohttp import WSServerHandshakeError, web
 from aiohttp.test_utils import TestClient, TestServer
 
 from app import COOKIE, ORIGIN, Gateway, SessionTicket, workspace_cookie
 from browser import Desktop, Slot, Viewer, Workspace, write_json
 from browser_options import BrowserOptions
 from history import BrowsingHistory
+from uploads import CHUNK, TOTAL, Uploads, file_info
 
 
 class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
@@ -86,6 +87,105 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
             path, json=data, headers={"Origin": origin}, cookies={COOKIE: ticket} if cookie else {}
         ) as response:
             return response.status, response.cookies
+
+    def upload_headers(self, device=None):
+        ticket = self.gateway.issue_ticket(
+            SessionTicket(self.sid, "de", "1", device or self.device), 120
+        )
+        return {"Origin": ORIGIN, "Cookie": f"{COOKIE}={ticket}"}
+
+    async def transfer(self, name, content):
+        async with self.client.ws_connect(
+            "/api/session/upload?node=de", protocols=("binary",), headers=self.upload_headers()
+        ) as ws:
+            await ws.send_bytes(json.dumps({"name": name, "size": len(content)}).encode())
+            status = await ws.receive_bytes()
+            for start in range(0, len(content), CHUNK):
+                if status not in (b"ready", b"next"):
+                    return status
+                await ws.send_bytes(content[start : start + CHUNK])
+                status = await ws.receive_bytes()
+            if status == b"ready":
+                status = await ws.receive_bytes()
+            return status
+
+    async def test_upload_relay_duplicates_quota_and_clear(self):
+        files = self.desktop.viewer.uploads = Uploads(self.desktop.runtime)
+        body = b"a" * (CHUNK + 300)
+        self.assertEqual(await self.transfer("文档.txt", body), b"done")
+        self.assertEqual((files.directory / "文档.txt").read_bytes(), body)
+        self.assertEqual(await self.transfer("文档.txt", b"second"), b"done")
+        self.assertEqual((files.directory / "文档 (1).txt").read_bytes(), b"second")
+        self.assertEqual(await self.transfer("empty", b""), b"done")
+        self.assertEqual(await self.transfer("fourth", b"4"), b"done")
+        self.assertEqual(await self.transfer("fifth", b"5"), b"full")
+        async with self.client.get(
+            "/api/session/uploads?node=de", headers=self.upload_headers()
+        ) as res:
+            data = await res.json()
+            self.assertEqual(data, files.items())
+        for key, expected in [(data[0]["id"], 3), (None, 0)]:
+            status, _ = await self.post(
+                "/api/session/delete-uploads?node=de", {"server": 1, "id": key}
+            )
+            self.assertEqual(status, 204)
+            self.assertEqual(len(list(files.directory.iterdir())), expected)
+        self.assertEqual(len(self.desktop.files), 2)
+
+    async def test_upload_restrictions_and_abort(self):
+        files = self.desktop.viewer.uploads = Uploads(self.desktop.runtime)
+        for name, size in (
+            ("../../escape", 1),
+            ("a\\b", 1),
+            (".hidden", 1),
+            ("a\n.txt", 1),
+            ("ok", TOTAL + 1),
+            ("a", True),
+        ):
+            with self.assertRaises(ValueError):
+                file_info(json.dumps({"name": name, "size": size}).encode())
+        for node, headers in [
+            ("uk", self.upload_headers()),
+            ("de", {**self.upload_headers(), "Origin": "https://example.org"}),
+            ("de", self.upload_headers("e" * 32)),
+            ("de", {"Origin": ORIGIN}),
+        ]:
+            with self.assertRaises(WSServerHandshakeError):
+                await self.client.ws_connect(
+                    "/api/session/upload?node=" + node, headers=headers, protocols=("binary",)
+                )
+        async with self.client.ws_connect(
+            "/api/session/upload?node=de", headers=self.upload_headers(), protocols=("binary",)
+        ) as ws:
+            await ws.send_bytes(json.dumps({"name": "cancel", "size": CHUNK + 1}).encode())
+            self.assertEqual(await ws.receive_bytes(), b"ready")
+            await ws.send_bytes(b"x" * CHUNK)
+            self.assertEqual(await ws.receive_bytes(), b"next")
+            self.assertEqual(list(files.directory.iterdir()), [])
+        for _ in range(50):
+            if not files.pending:
+                break
+            await asyncio.sleep(0.01)
+        self.assertFalse(list(self.desktop.runtime.glob(".upload-*")))
+
+    async def test_disconnect_before_other_device_can_open_folder(self):
+        self.desktop.viewer = None
+
+        async def display(request, desktop):
+            self.assertEqual(await self.transfer("private.txt", b"test"), b"done")
+            return web.Response(status=204)
+
+        with patch("browser.display", display):
+            response = await self.slot.request(
+                Mock(
+                    match_info={"sid": self.sid, "action": "display"},
+                    headers={"X-Ave-Device": self.device},
+                    method="GET",
+                )
+            )
+        self.assertEqual(response.status, 204)
+        self.assertIsNone(self.desktop.viewer)
+        self.assertEqual(list((self.desktop.runtime / "Uploads").iterdir()), [])
 
     async def test_downloads_removes_data_and_updates_file_index(self):
         path = "/api/session/delete-downloads"

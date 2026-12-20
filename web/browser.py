@@ -23,6 +23,7 @@ from browser_options import BrowserOptions, start_options
 from chrome_session import ChromeSession
 from desktop import DesktopServices, stop_process, wait_for_socket
 from history import MAX_VISIT_ID, BrowsingHistory
+from uploads import Uploads
 
 
 SESSION_ID = re.compile(r"[0-9a-f]{32}")
@@ -136,6 +137,7 @@ class Workspace:
 class Viewer:
     device: str
     streams: set = field(default_factory=set)
+    uploads: Uploads | None = None
 
 
 def http_url(value):
@@ -624,10 +626,12 @@ class Slot:
                 desktop.check_viewer(device, opening=True)
                 if self.workspace.claim_by is not None:
                     self.save(replace(self.workspace, claim_by=None))
-                viewer = desktop.viewer = Viewer(device)
+                viewer = desktop.viewer = Viewer(device, uploads=Uploads(desktop.runtime))
             try:
                 return await display(request, desktop)
             finally:
+                # Remove completed and partial files before another device can attach.
+                viewer.uploads.clear()
                 desktop.viewer = None
                 desktop.idle_since = time.monotonic()
                 streams = tuple(viewer.streams)
@@ -638,10 +642,30 @@ class Slot:
             desktop.check_viewer(device)
         else:
             viewer = desktop.require_viewer(device)
-        if request.method == "GET" and action in {"tabs", "audio", "microphone"}:
+        if action in {"upload", "uploads", "delete-uploads"}:
+            if viewer.uploads is None or not device:
+                raise web.HTTPForbidden()
+            if action == "uploads" and request.method == "GET":
+                return web.json_response(viewer.uploads.items())
+            if action == "delete-uploads" and request.method == "POST":
+                try:
+                    payload = await request.json()
+                except ValueError:
+                    raise web.HTTPBadRequest() from None
+                if not isinstance(payload, dict) or "id" not in payload:
+                    raise web.HTTPBadRequest()
+                if desktop.require_viewer(device) is not viewer:
+                    raise web.HTTPConflict()
+                viewer.uploads.delete(payload["id"])
+                return web.Response(status=204)
+            if action != "upload" or request.method != "GET":
+                raise web.HTTPMethodNotAllowed(request.method, ["GET"])
+        if request.method == "GET" and action in {"tabs", "audio", "microphone", "upload"}:
             task = asyncio.current_task()
             viewer.streams.add(task)
             try:
+                if action == "upload":
+                    return await viewer.uploads.receive(request)
                 if action == "tabs":
                     return await tab_counts(request, desktop)
                 if action == "microphone":
