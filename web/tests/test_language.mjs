@@ -32,5 +32,7 @@ test("file sizes keep small attachments visible", () => {
   assert.equal(fileSize(1024), "1 KB");
   assert.equal(fileSize(2432), "2.38 KB");
   assert.equal(fileSize(2 * 1024 ** 2), "2 MB");
+  assert.equal(fileSize(2 * 1024 ** 3), "2 GB");
+  assert.equal(fileSize(1536 * 1024 ** 2), "1.5 GB");
   assert.equal(fileSize(-1), "—");
 });

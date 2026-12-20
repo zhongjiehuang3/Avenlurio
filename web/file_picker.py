@@ -84,7 +84,7 @@ class FilePicker:
         else:
             multiple = options.get("multiple", Variant("b", False)).value is True
             key = secrets.token_hex(16)
-            self.pending = Choice(key, viewer, multiple, sender, path, loop.call_later(300, self.cancel))
+            self.pending = Choice(key, viewer, multiple, sender, path, loop.call_later(300, self.expire))
             self.notify()
         return Message.new_method_return(message, "o", [path])
 
@@ -102,6 +102,17 @@ class FilePicker:
             return False
         self.finish(uris)
         return True
+
+    def renew(self, viewer):
+        if self.pending and self.pending.viewer is viewer:
+            self.pending.timeout.cancel()
+            self.pending.timeout = asyncio.get_running_loop().call_later(300, self.expire)
+
+    def expire(self):
+        if self.pending and self.pending.viewer.uploads.task:
+            self.renew(self.pending.viewer)
+        else:
+            self.cancel()
 
     def cancel(self):
         if self.pending:

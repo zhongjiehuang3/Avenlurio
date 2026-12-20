@@ -66,9 +66,7 @@
       <button id="toolbar-tools" class="tools-toggle" type="button" aria-expanded="false" aria-controls="toolbar-actions">Tools</button>
       <div class="actions" id="toolbar-actions">
         <button type="button" data-ui-language lang="zh-CN">中文</button>
-        <button id="ime" type="button" aria-label="Simplified Chinese Pinyin" aria-pressed="false" disabled>Pinyin</button>
         <button id="text-button" type="button">Type text</button>
-        <button id="video-mode" type="button" aria-pressed="false" disabled>Video mode</button>
         <button id="sound" type="button" aria-pressed="false" disabled>Enable audio</button>
         <button id="microphone" type="button" aria-pressed="false" disabled>Enable microphone</button>
         <button id="data-button" type="button" aria-haspopup="dialog" aria-controls="data-dialog" disabled>Files &amp; data</button>
@@ -109,8 +107,12 @@
     <p id="picker-hint" hidden></p>
     <section class="data-section" aria-labelledby="uploads-title">
       <div class="data-section-heading">
-        <h3 id="uploads-title">Temporary uploads</h3>
-        <button id="uploads-clear" type="button" disabled>Clear uploads</button>
+        <h3 id="uploads-title">Server storage</h3>
+        <button id="uploads-clear" type="button" disabled>Delete all</button>
+      </div>
+      <div class="storage-usage" id="storage-usage" hidden>
+        <span id="storage-used"></span><span id="storage-free"></span>
+        <progress id="storage-meter" aria-label="Storage used" value="0" max="1"></progress>
       </div>
       <input id="upload-files" type="file" multiple hidden>
       <div id="upload-target">
@@ -119,15 +121,18 @@
           Upload files
         </button>
         <span>or drop files here</span>
-        <small>Up to 4 files · 32 MB total</small>
+        <small>All file types</small>
       </div>
       <div id="upload-progress" hidden>
         <progress max="100" value="0" aria-label="Upload progress"></progress>
         <button id="upload-cancel" type="button">Cancel</button>
       </div>
+      <p class="storage-note">Files stay on this server until you delete them. Anyone who signs in and controls this workspace can use them.</p>
+      <input id="storage-filter" hidden type="search" placeholder="Find saved files" aria-label="Find saved files" autocomplete="off">
       <ul id="uploads" class="data-entries"></ul>
+      <button id="storage-more" type="button" hidden>Load more</button>
       <p id="uploads-status" class="data-status" role="status"></p>
-      <p class="upload-help">Use the website’s upload button, select your files here, then choose Attach. Ave removes temporary files when you disconnect or switch servers.</p>
+      <p class="upload-help">To share a file, use the website’s upload button, select it here and choose Attach. Website limits may differ.</p>
     </section>
     <section class="data-section" aria-labelledby="downloads-title">
       <div class="data-section-heading">
@@ -147,7 +152,7 @@
       <button id="history-more" type="button" hidden>Load more</button>
     </section>
     <form method="dialog" class="dialog-actions">
-      <button id="clear-workspace" type="button">Clear entire workspace</button>
+      <button id="clear-workspace" type="button">Clear browser workspace</button>
       <button id="data-close" autofocus>Close</button>
       <button id="attach-files" class="primary" type="button" hidden disabled>Attach</button>
     </form>

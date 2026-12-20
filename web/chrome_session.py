@@ -73,7 +73,9 @@ class ChromeSession:
             args.append("about:blank")
         self.server = await asyncio.start_unix_server(self.receive, path=self.socket)
         self.process = await asyncio.create_subprocess_exec(
-            str(CHROME),
+            # Only the upload worker needs to write large files. Chrome can read
+            # the saved attachments while retaining its original 64 MiB write ceiling.
+            "/usr/bin/prlimit", "--fsize=67108864:67108864", "--", str(CHROME),
             f"--user-data-dir={profile}",
             *args,
             env={

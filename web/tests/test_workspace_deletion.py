@@ -44,7 +44,8 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
         )
         self.history_url = "https://example.org/saved"
         slot.history.record(self.history_url)
-        desktop.viewer = Viewer(self.device)
+        slot.uploads = Uploads(slot.state)
+        desktop.viewer = Viewer(self.device, uploads=slot.uploads)
         desktop.healthy = Mock(return_value=True)
         desktop.stop = AsyncMock()
         self.first, self.second = "1" * 32, "2" * 32
@@ -126,7 +127,7 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_only_selected_attachments_reach_requesting_chrome(self):
         viewer = self.desktop.viewer
-        files = viewer.uploads = Uploads(self.desktop.runtime)
+        files = self.slot.uploads
         for name in ("文档.js", "other.txt"):
             self.assertEqual(await self.transfer(name, b"hello"), b"done")
         ids = list(files.files)
@@ -154,7 +155,7 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_chooser_cancel_directory_and_stale_files(self):
         viewer = self.desktop.viewer
-        files = viewer.uploads = Uploads(self.desktop.runtime)
+        files = self.slot.uploads
         picker = self.open_chooser(directory=True)
         await asyncio.sleep(0)
         self.assertIsNone(picker.pending)
@@ -169,18 +170,37 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
         path.unlink()
         path.symlink_to(files.directory / ids[1] / "second")
         self.assertFalse(picker.select(viewer, key, ids[:1]))
-        files.clear()
+        files.delete(None)
         self.assertFalse(picker.select(viewer, key, ids[:1]))
         self.assertTrue(picker.select(viewer, key, []))
         self.assertEqual(picker.bus.send.call_args.args[0].body, [1, {}])
-        files.close()
-        reconnect = Uploads(self.desktop.runtime)
-        self.assertNotEqual(files.directory, reconnect.directory)
+        reconnect = Uploads(self.slot.state)
+        self.assertEqual(files.directory, reconnect.directory)
         self.assertFalse(path.exists())
-        reconnect.close()
+        self.assertEqual(reconnect.items(), [])
+
+    async def test_host_quota_includes_prior_sessions_and_recovers_space(self):
+        self.assertEqual(TOTAL, 2147483648)
+        root = self.slot.uploads.directory
+        folder = root / ("1" * 32)
+        folder.mkdir()
+        with (folder / "old.bin").open("wb") as file:
+            file.truncate(TOTAL - 1)
+        partial = root / (".upload-" + "a" * 32)
+        partial.write_bytes(b"interrupted")
+        files = self.slot.uploads = self.desktop.viewer.uploads = Uploads(self.slot.state)
+        self.assertFalse(partial.exists())
+        self.assertEqual(await self.transfer("📘.xyz", b"ab"), b"full")
+        self.assertEqual(await self.transfer(".env", b"a"), b"done")
+        self.assertEqual(files.used, TOTAL)
+        self.assertEqual(await self.transfer("second", b"x"), b"full")
+        files.delete("1" * 32)
+        self.assertEqual(await self.transfer("second", b"x"), b"done")
+        self.assertEqual(Uploads(self.slot.state).used, 2)
+        self.assertEqual(Uploads(self.slot.cache).used, 0)
 
     async def test_upload_relay_duplicates_quota_and_clear(self):
-        files = self.desktop.viewer.uploads = Uploads(self.desktop.runtime)
+        files = self.slot.uploads
         body = b"a" * (CHUNK + 300)
         self.assertEqual(await self.transfer("文档.txt", body), b"done")
         self.assertEqual((files.directory / files.items()[0]["id"] / "文档.txt").read_bytes(), body)
@@ -188,13 +208,13 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((files.directory / files.items()[1]["id"] / "文档 (1).txt").read_bytes(), b"second")
         self.assertEqual(await self.transfer("empty", b""), b"done")
         self.assertEqual(await self.transfer("fourth", b"4"), b"done")
-        self.assertEqual(await self.transfer("fifth", b"5"), b"full")
+        self.assertEqual(await self.transfer("fifth", b"5"), b"done")
         async with self.client.get(
             "/api/session/uploads?node=de", headers=self.upload_headers()
         ) as res:
             data = await res.json()
             self.assertEqual(data, files.items())
-        for key, expected in [(data[0]["id"], 3), (None, 0)]:
+        for key, expected in [(data[0]["id"], 4), (None, 0)]:
             status, _ = await self.post(
                 "/api/session/delete-uploads?node=de", {"server": 1, "id": key}
             )
@@ -203,11 +223,11 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.desktop.files), 2)
 
     async def test_upload_restrictions_and_abort(self):
-        files = self.desktop.viewer.uploads = Uploads(self.desktop.runtime)
+        files = self.slot.uploads
         for name, size in (
             ("../../escape", 1),
             ("a\\b", 1),
-            (".hidden", 1),
+            ("..", 1),
             ("a\n.txt", 1),
             ("ok", TOTAL + 1),
             ("a", True),
@@ -231,14 +251,15 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await ws.receive_bytes(), b"ready")
             await ws.send_bytes(b"x" * CHUNK)
             self.assertEqual(await ws.receive_bytes(), b"next")
-            self.assertEqual(list(files.directory.iterdir()), [])
+            self.assertEqual(files.items(), [])
+            self.assertTrue(files.pending.is_file())
         for _ in range(50):
             if not files.pending:
                 break
             await asyncio.sleep(0.01)
-        self.assertFalse(list(self.desktop.runtime.glob(".upload-*")))
+        self.assertFalse(list(files.directory.glob(".upload-*")))
 
-    async def test_disconnect_before_other_device_can_open_folder(self):
+    async def test_disconnect_revokes_access_but_preserves_storage_through_reset(self):
         self.desktop.viewer = None
 
         async def display(request, desktop):
@@ -255,7 +276,15 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(response.status, 204)
         self.assertIsNone(self.desktop.viewer)
-        self.assertEqual(list((self.desktop.runtime / "Uploads").iterdir()), [])
+        self.assertFalse((self.desktop.runtime / "Uploads").exists())
+        async with self.client.get("/api/session/uploads?node=de", headers=self.upload_headers()) as res:
+            self.assertNotEqual(res.status, 200)
+        await self.slot.remove_workspace(self.sid, clear_history=True)
+        reopened = Uploads(self.slot.state)
+        self.assertEqual(reopened.items(), self.slot.uploads.items())
+        entry, = reopened.items()
+        self.assertEqual((reopened.directory / entry["id"] / "private.txt").read_bytes(), b"test")
+        self.assertEqual(len(reopened.selection([entry["id"]], False)), 1)
 
     async def test_downloads_removes_data_and_updates_file_index(self):
         path = "/api/session/delete-downloads"

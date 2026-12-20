@@ -23,7 +23,6 @@ from aiohttp import (
 )
 from aiohttp.abc import AbstractResolver
 
-import motion
 from auth import DeviceLogouts, password_digest
 from browser_options import (
     BrowserOptions,
@@ -84,7 +83,6 @@ ROUTES = {
     "downloads": "GET",
     "navigate": "POST",
     "text": "POST",
-    "input-method": "POST",
     "stop": "POST",
     "history": "POST",
     "delete-history": "POST",
@@ -193,17 +191,14 @@ async def secure_response(request, response):
         response.headers["Vary"] = "Origin"
 
 
-async def relay(request, client, url, headers, *, video=False, remote=False):
-    protocol = motion.PROTOCOL if video else "binary"
-    # Only the node hosting the desktop may request uncompressed pixels.
-    upstream_protocol = protocol if remote else "binary"
+async def relay(request, client, url, headers):
     try:
         upstream = await asyncio.wait_for(
             client.ws_connect(
                 url,
                 headers=headers,
                 heartbeat=25,
-                protocols=(upstream_protocol,),
+                protocols=("binary",),
                 max_msg_size=4 * 1024 * 1024,
             ),
             timeout=6,
@@ -223,17 +218,13 @@ async def relay(request, client, url, headers, *, video=False, remote=False):
         )
         raise web.HTTPGone() from None
     async with upstream:
-        if video and upstream.protocol != upstream_protocol:
-            raise web.HTTPGone()
         downstream = web.WebSocketResponse(
             heartbeat=25,
-            protocols=(protocol,),
-            max_msg_size=2048 if video else 4 * 1024 * 1024,
+            protocols=("binary",),
+            max_msg_size=4 * 1024 * 1024,
             compress=False,
         )
         await downstream.prepare(request)
-        if video and not remote:
-            return await motion.serve(upstream, downstream)
 
         async def copy(source, destination):
             async for message in source:
@@ -865,13 +856,7 @@ class Gateway:
             streams = self.device_streams.setdefault(device, set())
             streams.add(task)
             try:
-                video = (
-                    action == "display"
-                    and request.headers.get("Sec-WebSocket-Protocol") == motion.PROTOCOL
-                )
-                return await relay(
-                    request, client, url, headers, video=video, remote=node != self.node
-                )
+                return await relay(request, client, url, headers)
             finally:
                 streams.discard(task)
                 if not streams:

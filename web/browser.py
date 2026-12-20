@@ -416,7 +416,7 @@ async def display(request, desktop):
 
 async def tab_counts(request, desktop, viewer):
     ws = web.WebSocketResponse(
-        heartbeat=25, protocols=("binary",), max_msg_size=1024, compress=False
+        heartbeat=25, protocols=("binary",), max_msg_size=256 * 1024, compress=False
     )
     await ws.prepare(request)
     changed = asyncio.Event()
@@ -468,6 +468,7 @@ class Slot:
         self.runtime = Path(os.environ["RUNTIME_DIRECTORY"])
         self.cache = Path(os.environ["CACHE_DIRECTORY"])
         self.state = Path(os.environ["AVENLURIO_HISTORY_DIR"])
+        self.uploads = Uploads(self.state)
         self.history = BrowsingHistory(self.state / "history.sqlite3")
         self.workspace_file = self.state / "workspace.json"
         self.workspace = Workspace.load(self.workspace_file)
@@ -666,13 +667,12 @@ class Slot:
                 desktop.check_viewer(device, opening=True)
                 if self.workspace.claim_by is not None:
                     self.save(replace(self.workspace, claim_by=None))
-                viewer = desktop.viewer = Viewer(device, uploads=Uploads(desktop.runtime))
+                viewer = desktop.viewer = Viewer(device, uploads=self.uploads)
             try:
                 return await display(request, desktop)
             finally:
-                # Remove completed and partial files before another device can attach.
+                # End file grants and cancel streams. The host retains committed uploads.
                 desktop.picker.cancel()
-                viewer.uploads.close()
                 desktop.viewer = None
                 desktop.idle_since = time.monotonic()
                 streams = tuple(viewer.streams)
@@ -697,7 +697,10 @@ class Slot:
                     raise web.HTTPBadRequest()
                 if desktop.require_viewer(device) is not viewer:
                     raise web.HTTPConflict()
-                viewer.uploads.delete(payload["id"])
+                try:
+                    viewer.uploads.delete(payload["id"])
+                except OSError:
+                    raise web.HTTPServiceUnavailable() from None
                 return web.Response(status=204)
             if action != "upload" or request.method != "GET":
                 raise web.HTTPMethodNotAllowed(request.method, ["GET"])
@@ -706,7 +709,10 @@ class Slot:
             viewer.streams.add(task)
             try:
                 if action == "upload":
-                    return await viewer.uploads.receive(request)
+                    try:
+                        return await viewer.uploads.receive(request)
+                    finally:
+                        desktop.picker.renew(viewer)
                 if action == "tabs":
                     return await tab_counts(request, desktop, viewer)
                 if action == "microphone":
@@ -744,7 +750,6 @@ class Slot:
             "navigate",
             "restore-page",
             "text",
-            "input-method",
         }:
             data = await request.json()
             if not isinstance(data, dict):
@@ -793,11 +798,8 @@ class Slot:
                         },
                         status=422,
                     )
-            if action in {"text", "input-method"}:
+            if action == "text":
                 try:
-                    if action == "input-method":
-                        enabled = await desktop.services.input_method(data.get("toggle") is True)
-                        return web.json_response({"enabled": enabled})
                     text = data.get("text")
                     if not isinstance(text, str) or not 1 <= len(text) <= 4096 or "\x00" in text:
                         raise web.HTTPBadRequest()

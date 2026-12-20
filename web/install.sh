@@ -62,7 +62,6 @@ if source.count(option) != 1 or source.count(request) != 1:
 source = source.replace(option, option + "\n        const limit = options.maxRemotePixels;\n"
                         "        this._maxRemotePixels = Number.isFinite(limit) && limit > 0 ? limit : Infinity;\n"
                         "        this._requestOnly = options.requestOnly === true;\n"
-                        "        this._videoMode = options.videoMode === true;\n"
                         "        const minWidth = options.minRemoteWidth;\n"
                         "        this._minRemoteWidth = Number.isFinite(minWidth) && minWidth > 0 ? minWidth : 0;")
 source = source.replace(request, bounded_request)
@@ -72,6 +71,20 @@ def replace_once(before, after):
     if source.count(before) != 1:
         raise SystemExit(f"Unexpected noVNC implementation at {before}")
     source = source.replace(before, after)
+
+# TigerVNC uses the standard framebuffer encodings. Skip the optional
+# decoder and the startup capability probe in the viewer bundle.
+replace_once(", supportsWebCodecsH264Decode", "")
+replace_once('import H264Decoder from "./decoders/h264.js";', "")
+replace_once("        this._decoders[encodings.encodingH264] = new H264Decoder();", "")
+replace_once("""            if (supportsWebCodecsH264Decode) {
+                encs.push(encodings.encodingH264);
+            }""", "")
+utility = path.parent / "util/browser.js"
+browser = utility.read_text(encoding="utf-8")
+start = browser.index("export let supportsWebCodecsH264Decode")
+end = browser.index("await _checkWebCodecsH264DecodeSupport();", start)
+utility.write_text(browser[:start] + browser[browser.index("\n", end) + 1:], encoding="utf-8")
 
 # On a congested link use noVNC's incremental requests. Never skip bytes from
 # the RFB stream, since later rectangles can depend on previously sent pixels.
@@ -89,7 +102,7 @@ replace_once("                if (first) {\n                    this._enabledCon
 # immediate flush of the final location on button and wheel events.
 move = "            const timeSinceLastMove = Date.now() - this._mouseLastMoveTime;"
 replace_once(move, move + """
-            const moveDelay = (this._requestOnly || this._videoMode) && !this._mouseButtonMask ? 50 : MOUSE_MOVE_DELAY;""")
+            const moveDelay = this._requestOnly && !this._mouseButtonMask ? 50 : MOUSE_MOVE_DELAY;""")
 replace_once("timeSinceLastMove > MOUSE_MOVE_DELAY", "timeSinceLastMove > moveDelay")
 replace_once("}, MOUSE_MOVE_DELAY - timeSinceLastMove);", "}, moveDelay - timeSinceLastMove);")
 
@@ -104,16 +117,13 @@ replace_once(key, key + "\n        if (down) this._requestInputUpdate();")
 disconnect = "    _disconnect() {"
 replace_once(disconnect, disconnect + "\n        clearTimeout(this._inputUpdate);")
 replace_once("        this._sock.close();", """        this._sock.close();
-        this._decoders[encodings.encodingH264].close();
         this._decoders = {};
         this._display.release();""")
 
 # Measure the very same WebSocket used for the keyboard and framebuffer.
 # Leave the server's own congestion-control fences and unmatched replies alone.
 handler = "    _handleServerFenceMsg() {"
-replace_once(handler, """    get videoSupported() { return supportsWebCodecsH264Decode; }
-
-    _requestInputUpdate() {
+replace_once(handler, """    _requestInputUpdate() {
         if (!this._requestOnly || this._inputUpdate || performance.now() < this._nextInputUpdate) return;
         this._inputUpdate = setTimeout(() => {
             this._inputUpdate = undefined;
@@ -150,15 +160,6 @@ replace_once(unexpected, """            if (payload === 'ave-rtt' && this._probe
                 return true;
             }
 """ + unexpected)
-flip = "        this._display.flip();"
-replace_once(flip, flip + """
-        if (this._videoMode) {
-            this._display.flush().then(() => {
-                if (this._rfbConnectionState === 'connected') {
-                    this.dispatchEvent(new CustomEvent('videoframe'));
-                }
-            });
-        }""")
 path.write_text(source, encoding="utf-8")
 
 # Most messages are at most 64 KiB. Preserve noVNC's compaction, automatic
@@ -181,7 +182,7 @@ source = target.read_text(encoding="utf-8")
 replace_once("this.chunkSize = 1024 * 10 * 10;", "this.chunkSize = 4096;")
 target.write_text(source, encoding="utf-8")
 
-# Switching modes creates a new viewer. Release both canvases and queued
+# Reconnecting creates a new viewer. Release both canvases and queued
 # frames immediately, even if the old WebSocket is still closing.
 target = path.parent / "display.js"
 source = target.read_text(encoding="utf-8")
@@ -197,48 +198,6 @@ replace_once("    flush() {", """    release() {
     flush() {""")
 target.write_text(source, encoding="utf-8")
 
-# Match the actual low-resolution stream in noVNC's real-frame decoder test.
-# Prefer software for these small frames so machines without GPU decoding
-# can still use video. Never let a failed probe block normal desktop access.
-for filename in ("util/browser.js", "decoders/h264.js"):
-    target = path.parent / filename
-    source = target.read_text(encoding="utf-8")
-    replace_once("optimizeForLatency: true,", "optimizeForLatency: true, hardwareAcceleration: 'prefer-software',")
-    if filename == "util/browser.js":
-        replace_once("""    decoder.configure(config);
-    decoder.decode(chunk);
-    try {
-        await decoder.flush();""", """    const closeProbe = () => {
-        if (decoder.state !== 'closed') decoder.close();
-    };
-    const probeTimeout = setTimeout(closeProbe, 2000);
-    try {
-        decoder.configure(config);
-        decoder.decode(chunk);
-        await decoder.flush();""")
-        replace_once("        error = e;\n    }", """        error = e;
-    } finally {
-        clearTimeout(probeTimeout);
-        closeProbe();
-    }""")
-        replace_once("codec: 'avc1.42401f'", "codec: 'avc1.42c01e'")
-        replace_once("codedWidth: 1920", "codedWidth: 512")
-        replace_once("codedHeight: 1080", "codedHeight: 288")
-        replace_once("await _checkWebCodecsH264DecodeSupport();", """await Promise.race([
-    _checkWebCodecsH264DecodeSupport().catch(() => false),
-    new Promise(resolve => setTimeout(() => resolve(false), 2000))
-]);""")
-    else:
-        replace_once("    _contextId(x, y, width, height) {", """    close() {
-        for (const context of Object.values(this._contexts)) {
-            const decoder = context._decoder;
-            if (decoder && decoder.state !== 'closed') decoder.close();
-        }
-        this._contexts = {};
-    }
-
-    _contextId(x, y, width, height) {""")
-    target.write_text(source, encoding="utf-8")
 PY
     "$stage/package/bin/esbuild" "$rfb_source" \
         --bundle --minify --format=esm --target=es2022 --legal-comments=eof \
@@ -287,8 +246,8 @@ case "${2:-}" in
             xauth openbox fonts-liberation fonts-noto-cjk fonts-noto-color-emoji libgbm1 libgtk-3-0 \
             libatk-bridge2.0-0 libatspi2.0-0 libnss3 libnspr4 libdbus-1-3 libcups2 \
             libasound2 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libxkbcommon0 \
-            libdrm2 libatomic1 unzip dbus fcitx5 fcitx5-pinyin \
-            fcitx5-frontend-gtk3 xclip xdotool pulseaudio pulseaudio-utils ffmpeg gcc libc6-dev
+            libdrm2 libatomic1 unzip dbus \
+            xclip xdotool pulseaudio pulseaudio-utils ffmpeg gcc libc6-dev
         install -d -m 0755 "$prefix"
         python3 -m venv "$prefix/venv"
         env -u PIP_EXTRA_INDEX_URL -u PIP_TRUSTED_HOST PIP_CONFIG_FILE=/dev/null \
@@ -314,7 +273,7 @@ case "${2:-}" in
         install -d -m 0750 -o root -g ave-web "$config"
         printf '%s\n' "$1" > "$config/node"
         install -d -m 0755 "$prefix/static" "$prefix/chrome-policies"
-        install -m 0644 app.py motion.py auth.py browser.py browser_options.py chrome_session.py \
+        install -m 0644 app.py auth.py browser.py browser_options.py chrome_session.py \
             desktop.py history.py uploads.py file_picker.py openbox.xml "$prefix/"
         install -m 0644 policies/ave.json chrome-policies/ave-chrome.json "$prefix/chrome-policies/"
         install -m 0644 static/index.html static/language.js static/ave.css static/ave.js static/stream.js static/audio.js \

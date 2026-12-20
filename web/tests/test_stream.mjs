@@ -1,44 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { normalPixels, reducedPixels, watchDisplay, watchVideo } from "../static/stream.js";
-
-test("only a visible video that stops rendering falls back", t => {
-  globalThis.document = Object.assign(new EventTarget(), { hidden: false });
-  let now = 0,
-    tick,
-    failures = 0;
-  t.mock.method(performance, "now", () => now);
-  t.mock.method(globalThis, "setInterval", fn => {
-    tick = fn;
-    return 7;
-  });
-  t.mock.method(globalThis, "clearInterval", () => {});
-  const view = new EventTarget();
-  const label = {};
-  const stop = watchVideo(view, label, () => failures++);
-  t.after(() => {
-    stop();
-    delete globalThis.document;
-  });
-  for (let i = 0; i < 11; i++) view.dispatchEvent(new Event("videoframe"));
-  now = 1000;
-  tick();
-  assert.match(label.textContent, /11 fps/);
-  document.hidden = true;
-  now += 16000;
-  tick();
-  document.hidden = false;
-  document.dispatchEvent(new Event("visibilitychange"));
-  now += 7000;
-  tick();
-  assert.equal(failures, 0);
-  view.dispatchEvent(new Event("videoframe"));
-  now += 8000;
-  tick();
-  assert.equal(failures, 1);
-  stop();
-  assert.equal(label.hidden, true);
-});
+import { normalPixels, reducedPixels, watchDisplay } from "../static/stream.js";
 
 test("limit a desktop stream without squeezing a narrow window further", () => {
   assert.equal(reducedPixels(1600, 900), 540 * 300);

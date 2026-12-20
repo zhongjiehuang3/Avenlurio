@@ -4,6 +4,7 @@ Use a new profile, a private bus and loopback only. CHROME may point to the mana
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import tempfile
@@ -14,11 +15,13 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from browser import Desktop, Viewer, tab_counts
 from desktop import stop_process
-from uploads import Uploads
+from uploads import CHUNK, Uploads
 
 
 NAME = "测试 bounce.js"
 PAYLOAD = b"const sample = 1;\n" * 144
+SIZE = 70 * 1024**2 + 13 if os.environ.get("AVE_LARGE_CHECK") == "1" else len(PAYLOAD)
+BLOCK = (PAYLOAD * (CHUNK // len(PAYLOAD) + 1))[:CHUNK]
 PAGE = """<!doctype html><meta charset="utf-8"><title>AveAttachmentCheck</title>
 <input id="file" type="file" multiple autofocus>
 <script>
@@ -43,7 +46,10 @@ async def check(directory):
         return web.Response(text=PAGE, content_type="text/html")
 
     async def capture(request):
-        received.set_result((unquote(request.headers["X-Name"]), await request.read()))
+        digest = hashlib.sha256()
+        async for chunk in request.content.iter_chunked(CHUNK):
+            digest.update(chunk)
+        received.set_result((unquote(request.headers["X-Name"]), digest.digest()))
         return web.Response()
 
     async def control(request):
@@ -56,11 +62,19 @@ async def check(directory):
     app.router.add_post("/received", capture)
     async with TestClient(TestServer(app)) as client:
         async with client.ws_connect("/upload", protocols=("binary",)) as ws:
-            await ws.send_bytes(json.dumps({"name": NAME, "size": len(PAYLOAD)}).encode())
+            await ws.send_bytes(json.dumps({"name": NAME, "size": SIZE}).encode())
             assert await ws.receive_bytes() == b"ready"
-            await ws.send_bytes(PAYLOAD)
-            assert await ws.receive_bytes() == b"done"
+            digest = hashlib.sha256()
+            for at in range(0, SIZE, CHUNK):
+                chunk = BLOCK[:SIZE - at]
+                digest.update(chunk)
+                await ws.send_bytes(chunk)
+                assert await ws.receive_bytes() == (b"done" if at + len(chunk) == SIZE else b"next")
+        # A fresh storage index simulates a worker restart before opening the website.
+        desk.viewer = Viewer("reconnected", uploads=Uploads(directory))
+        assert desk.viewer.uploads.used == SIZE
         chrome = await asyncio.create_subprocess_exec(
+            "/usr/bin/prlimit", "--fsize=67108864:67108864", "--",
             os.environ.get("CHROME", "chromium"), "--no-first-run", "--no-default-browser-check",
             "--disable-background-networking", "--disable-dev-shm-usage", "--disable-gpu",
             f"--user-data-dir={directory / 'profile'}", str(client.make_url("/")),
@@ -79,13 +93,14 @@ async def check(directory):
                     "id": prompt["id"], "files": list(desk.viewer.uploads.files),
                 }).encode())
                 assert json.loads(await ws.receive_bytes(timeout=5)) == {"picker": None}
-                assert await asyncio.wait_for(received, 8) == (NAME, PAYLOAD)
+                assert await asyncio.wait_for(received, 20) == (NAME, digest.digest())
         finally:
-            desk.viewer.uploads.close()
             desk.picker.stop()
             await stop_process(chrome)
-        assert not desk.viewer.uploads.directory.exists()
-        print(f"Chrome attachment verified, {len(PAYLOAD)} bytes and Unicode filename. Uploads cleared.")
+        assert len(desk.viewer.uploads.items()) == 1
+        desk.viewer.uploads.delete(None)
+        assert not Uploads(directory).items()
+        print(f"Chrome attachment verified, {SIZE} bytes and Unicode filename. Persisted across restart, deleted manually.")
 
 
 if __name__ == "__main__":

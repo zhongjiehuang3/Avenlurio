@@ -6,22 +6,6 @@ import logging
 from aiohttp import WSCloseCode, WSMsgType, web
 
 
-INPUT_PROFILE = """[Groups/0]
-Name=Default
-Default Layout=us
-DefaultIM=pinyin
-
-[Groups/0/Items/0]
-Name=keyboard-us
-Layout=
-
-[Groups/0/Items/1]
-Name=pinyin
-Layout=
-
-[GroupOrder]
-0=Default
-"""
 MICROPHONE_RATE = 16000
 MICROPHONE_FRAME_SIZE = MICROPHONE_RATE // 50 * 2
 VOICE_IDLE_TIMEOUT = 8
@@ -73,13 +57,11 @@ class DesktopServices:
             "XDG_RUNTIME_DIR": str(xdg_runtime),
             "XDG_CONFIG_HOME": str(self.config),
             "XDG_DATA_HOME": str(self.data),
-            "GTK_IM_MODULE": "fcitx",
-            "XMODIFIERS": "@im=fcitx",
             "PULSE_SERVER": f"unix:{self.pulse_socket}",
             "PULSE_SINK": "ave",
             "PULSE_SOURCE": "ave_microphone",
         }
-        self.bus = self.sound = self.fcitx = self.clipboard = self.audio_task = None
+        self.bus = self.sound = self.clipboard = self.audio_task = None
         self.microphone_task = None
         self.input_lock = asyncio.Lock()
         self.sound_lock = asyncio.Lock()
@@ -106,11 +88,6 @@ class DesktopServices:
             await stop_process(process)
 
     async def start(self):
-        profile = self.config / "fcitx5" / "profile"
-        profile.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-        if not profile.is_file():
-            profile.write_text(INPUT_PROFILE)
-            (profile.parent / "config").write_text("[Behavior]\nShareInputState=All\n")
         self.bus = await self.spawn(
             "dbus-daemon",
             "--session",
@@ -149,47 +126,6 @@ class DesktopServices:
             except (OSError, RuntimeError, asyncio.TimeoutError, asyncio.CancelledError):
                 await stop_process(self.sound)
                 raise
-
-    async def input_active(self):
-        state = (await self.command("fcitx5-remote")).strip()
-        if state not in (b"1", b"2"):
-            raise RuntimeError("Pinyin input method is unavailable")
-        return state == b"2"
-
-    async def start_input_method(self):
-        self.fcitx = await self.spawn("fcitx5", "--disable=wayland,waylandim")
-        try:
-            for _ in range(40):
-                if self.fcitx.returncode is not None:
-                    break
-                await asyncio.sleep(0.05)
-                with contextlib.suppress(RuntimeError):
-                    return await self.input_active()
-            raise RuntimeError("Pinyin input method did not start")
-        except (OSError, RuntimeError, asyncio.TimeoutError, asyncio.CancelledError):
-            await stop_process(self.fcitx)
-            raise
-
-    async def input_method(self, toggle):
-        async with self.input_lock:
-            if self.fcitx is None or self.fcitx.returncode is not None:
-                # The viewer queries the state on every connection, including reconnects.
-                if not toggle:
-                    return False
-                active = await self.start_input_method()
-                if active:
-                    return True
-            else:
-                active = await self.input_active()
-            if not toggle:
-                return active
-            if active:
-                await self.command("fcitx5-remote", "-c")
-                await stop_process(self.fcitx)
-                self.fcitx = None
-                return False
-            await self.command("fcitx5-remote", "-o")
-            return await self.input_active()
 
     async def paste(self, text, submit):
         async with self.input_lock:
@@ -358,5 +294,5 @@ class DesktopServices:
         for task in streams:
             task.cancel()
         await asyncio.gather(*streams, return_exceptions=True)
-        for process in (self.clipboard, self.fcitx, self.sound, self.bus):
+        for process in (self.clipboard, self.sound, self.bus):
             await stop_process(process)

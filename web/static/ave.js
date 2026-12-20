@@ -1,7 +1,7 @@
 import { t, fileSize, browserLanguage, initialiseLanguage, changeLanguage, serverMessage } from "./language.js";
 import { RemoteAudio } from "./audio.js";
 import { RemoteMicrophone } from "./microphone.js";
-import { normalPixels, reducedPixels, watchDisplay, watchVideo } from "./stream.js";
+import { normalPixels, reducedPixels, watchDisplay } from "./stream.js";
 
 initialiseLanguage();
 
@@ -22,9 +22,7 @@ const tabCount = byId("tab-count");
 const loginServer = byId("login-server");
 const loginLanguage = byId("login-language");
 const logoutButton = byId("logout");
-const imeButton = byId("ime");
 const soundButton = byId("sound");
-const videoButton = byId("video-mode");
 const microphoneButton = byId("microphone");
 const toolsButton = byId("toolbar-tools");
 const toolbarActions = byId("toolbar-actions");
@@ -51,7 +49,6 @@ const routeRetryDelay = 60000;
 const retryRouteAfter = new Map();
 const deviceViews = typeof BroadcastChannel === "function" ? new BroadcastChannel("ave-device-views") : null;
 let rfb;
-let videoMode = false;
 let serverId;
 let sessionNode;
 let streamRoute;
@@ -78,7 +75,6 @@ let availabilityRequest;
 let availabilityUpdatedAt = -Infinity;
 const composing = new Set();
 const audioRetryNotice = () => t("Audio disconnected. Reconnecting…");
-const videoRetryNotice = () => t("Video interrupted. Returning to standard mode.");
 const audio = new RemoteAudio(audioElement, () => socketUrl("audio"), (reason) => {
   clearTimeout(audioStableTimer);
   if (reason) {
@@ -313,21 +309,6 @@ function enableSoundOnInteraction() {
   if (connected && soundWanted === null) setSound(true);
 }
 
-async function updatePinyin(toggle = false) {
-  const view = rfb;
-  imeButton.disabled = true;
-  try {
-    const { enabled } = await request("/api/session/input-method", { toggle });
-    if (rfb !== view || !connected) return;
-    imeButton.setAttribute("aria-pressed", String(enabled));
-    if (toggle) rfb?.focus();
-  } catch (error) {
-    if (toggle && rfb === view && connected) showNotice(error.message);
-  } finally {
-    if (rfb === view && connected) imeButton.disabled = false;
-  }
-}
-
 function showTabCount(count = null) {
   if (!restoreWindowButton || !tabCount) return;
   tabCount.hidden = count === null;
@@ -383,13 +364,7 @@ function setConnected(value) {
   connected = value;
   renderServer();
   soundButton.disabled = !value;
-  videoButton.disabled = !value || !rfb?.videoSupported;
-  videoButton.textContent = videoMode ? t("Exit video") : t("Video mode");
-  videoButton.setAttribute("aria-pressed", String(videoMode));
-  videoButton.title = value && !rfb?.videoSupported ? t("This browser cannot decode the video.") :
-    videoMode ? t("Return to standard browsing mode") : t("Prioritise smooth playback over image quality");
   if (microphoneButton) microphoneButton.disabled = !value;
-  imeButton.disabled = !value;
   if (restoreWindowButton) restoreWindowButton.disabled = !value;
   dataButton.disabled = !value || ending;
   if (value) {
@@ -401,7 +376,6 @@ function setConnected(value) {
     stopDisplayWatch?.();
     stopDisplayWatch = undefined;
     disconnectTabCount();
-    imeButton.setAttribute("aria-pressed", "false");
     clearTimeout(audioRetryTimer);
     clearTimeout(audioStableTimer);
     audioRetries = 0;
@@ -418,16 +392,9 @@ function scheduleRecovery(message = t("Browser disconnected")) {
   reconnectTimer = setTimeout(recover, delay ?? 15000);
 }
 
-function fallbackVideo() {
-  if (!videoMode) return;
-  videoMode = false;
-  showNotice(videoRetryNotice());
-}
-
 function displayLost(current) {
   if (rfb !== current || !active) return;
-  if (videoMode) fallbackVideo();
-  else if (streamRoute && !connected) retryRouteAfter.set(streamRoute.kind, performance.now() + routeRetryDelay);
+  if (streamRoute && !connected) retryRouteAfter.set(streamRoute.kind, performance.now() + routeRetryDelay);
   clearTimeout(handshakeTimer);
   clearTimeout(stableTimer);
   microphone.pauseConnection();
@@ -437,7 +404,7 @@ function displayLost(current) {
   scheduleRecovery();
 }
 
-async function connect(session, reuseRoute) {
+async function connect(session) {
   if (!active || rfb || connecting || switching) return;
   const attempt = {};
   connecting = attempt;
@@ -445,14 +412,13 @@ async function connect(session, reuseRoute) {
   try {
     const [{ default: RFB }, route] = await Promise.all([
       import(viewerModule),
-      reuseRoute ?? chooseStreamRoute(session, attempt),
+      chooseStreamRoute(session, attempt),
     ]);
     if (!active || connecting !== attempt || switching || ending) return;
     streamRoute = route;
-    const limited = !videoMode && route?.probeMs >= 1500;
+    const limited = route?.probeMs >= 1500;
     const current = new RFB(display, socketUrl("display").href, {
-      wsProtocols: [videoMode ? "ave-video-v1" : "binary"],
-      videoMode,
+      wsProtocols: ["binary"],
       requestOnly: limited,
       maxRemotePixels: limited ? reducedPixels(display.clientWidth, display.clientHeight) : normalPixels,
       // A desktop Chrome window stays at least 500 pixels wide after a device switch.
@@ -462,8 +428,7 @@ async function connect(session, reuseRoute) {
     current.qualityLevel = limited ? 0 : 1;
     current.compressionLevel = 2;
     current.scaleViewport = true;
-    current.resizeSession = !videoMode;
-    current.showDotCursor = videoMode;
+    current.resizeSession = true;
     handshakeTimer = setTimeout(() => {
       if (rfb !== current || connected) return;
       displayLost(current);
@@ -474,20 +439,14 @@ async function connect(session, reuseRoute) {
       clearTimeout(handshakeTimer);
       setConnected(true);
       const label = byId("display-latency");
-      stopDisplayWatch = videoMode ? watchVideo(current, label, () => {
-        displayLost(current);
-        current.disconnect();
-      }) : watchDisplay(current, display, label, limited);
+      stopDisplayWatch = watchDisplay(current, display, label, limited);
       showStatus("");
-      if (byId("page-notice").textContent === videoRetryNotice()) showNotice("");
-      updatePinyin();
       if (soundWanted) audio.start();
       stableTimer = setTimeout(() => { retries = 0; }, 5000);
     });
     current.addEventListener("disconnect", () => displayLost(current));
   } catch {
     if (active && connecting === attempt) {
-      fallbackVideo();
       scheduleRecovery(t("Could not connect to the browser"));
     }
   } finally {
@@ -509,14 +468,13 @@ function cancelRecovery() {
   recovering = undefined;
 }
 
-function closeDisplay(keepMicrophone = false) {
+function closeDisplay() {
   connecting = undefined;
   clearTimeout(handshakeTimer);
   clearTimeout(stableTimer);
   const previous = rfb;
   rfb = undefined;
-  if (keepMicrophone) microphone.pauseConnection();
-  else microphone.stop();
+  microphone.stop();
   setConnected(false);
   streamRoute = undefined;
   previous?.disconnect();
@@ -525,7 +483,6 @@ function closeDisplay(keepMicrophone = false) {
 
 function reset(message = "") {
   active = false;
-  videoMode = false;
   sessionNode = undefined;
   cancelRecovery();
   closeDisplay();
@@ -584,7 +541,6 @@ async function switchServer(node) {
     if (!active) return;
     const changedNode = serverIds[session.node] !== serverId;
     if (changedNode) {
-      videoMode = false;
       byId("url").value = "";
     }
     if (changedNode || !connected) closeDisplay();
@@ -803,23 +759,6 @@ restoreWindowButton?.addEventListener("click", async () => {
     showNotice(error.message);
   }
 });
-videoButton.addEventListener("click", () => {
-  if (!connected || !rfb?.videoSupported || switching || ending) return;
-  showNotice("");
-  // The worker only allows one viewer. Give the old connection time to
-  // release its slot, then reuse the same authorized route and desktop.
-  const route = streamRoute;
-  const released = new Promise(resolve => {
-    const timer = setTimeout(() => resolve(route), 1200);
-    rfb.addEventListener("disconnect", () => {
-      clearTimeout(timer);
-      setTimeout(() => resolve(route), 100);
-    }, { once: true });
-  });
-  videoMode = !videoMode;
-  closeDisplay(true);
-  connect({}, released);
-});
 soundButton.addEventListener("click", () => {
   showNotice("");
   setSound(!soundWanted);
@@ -831,7 +770,6 @@ microphoneButton?.addEventListener("click", () => {
   enableSoundOnInteraction();
   microphone.toggle();
 });
-imeButton.addEventListener("click", () => updatePinyin(true));
 
 byId("text-button").addEventListener("click", () => {
   textDialog.showModal();
@@ -857,7 +795,39 @@ const uploadTarget = byId("upload-target");
 const picker = byId("upload-files");
 const uploadStatus = byId("uploads-status");
 const progress = byId("upload-progress");
-const limitMessage = "Up to 4 files · 32 MB total";
+const uploadLimit = 2 * 1024 ** 3;
+const limitMessage = "These files exceed the 2 GB storage limit. Delete saved files or choose smaller files.";
+const storageFilter = byId("storage-filter");
+const storageMore = byId("storage-more");
+const storedBytes = files => files.reduce((sum, file) => sum + file.size, 0);
+
+function renderStorage(view, reset = false) {
+  if (reset) {
+    storageFilter.value = "";
+    view.pageSize = 50;
+  }
+  const used = storedBytes(view.uploads);
+  byId("storage-usage").hidden = false;
+  byId("storage-used").textContent = t("{0} of {1} used", fileSize(used), fileSize(uploadLimit));
+  byId("storage-free").textContent = t("{0} free", fileSize(Math.max(0, uploadLimit - used)));
+  byId("storage-meter").value = Math.min(1, used / uploadLimit);
+  storageFilter.hidden = view.uploads.length < 8;
+  const filter = storageFilter.value.trim().toLowerCase();
+  const results = view.uploads.filter(file => file.name.toLowerCase().includes(filter)).reverse();
+  byId("uploads").replaceChildren(...results.slice(0, view.pageSize).map(uploadRow));
+  storageMore.hidden = results.length <= view.pageSize;
+}
+
+storageFilter.addEventListener("input", () => {
+  if (!dataView || dataView.uploading) return;
+  dataView.pageSize = 50;
+  renderStorage(dataView);
+});
+storageMore.addEventListener("click", () => {
+  if (!dataView || dataView.uploading) return;
+  dataView.pageSize += 50;
+  renderStorage(dataView);
+});
 
 const attachFiles = byId("attach-files");
 
@@ -914,12 +884,16 @@ function uploadRow(file) {
   }
   const remove = Object.assign(document.createElement("button"), { type: "button", textContent: t("Delete") });
   remove.setAttribute("aria-label", t("Delete {0}", file.name));
-  remove.addEventListener("click", () => syncUploads(file.id));
+  remove.addEventListener("click", () => {
+    if (view === dataView && confirm(t("Permanently delete {0} from server {1}?", file.name, view.server))) {
+      syncUploads(file.id);
+    }
+  });
   row.append(name, size, remove);
   return row;
 }
 
-// Only a single slice is in flight. Each acknowledgement comes from the display host.
+// Pipeline at most 1 MiB. Progress counts bytes acknowledged by the storage host.
 function sendFile(file, view, report) {
   const url = workspaceUrl("/api/session/upload");
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
@@ -928,7 +902,8 @@ function sendFile(file, view, report) {
     socket.binaryType = "arraybuffer";
     const signal = view.controller.signal;
     const abort = () => finish("Upload cancelled.");
-    let offset = 0, timer, ended = false;
+    const chunk = 256 * 1024;
+    let offset = 0, confirmed = 0, timer, ended = false;
     function finish(error) {
       if (ended) return;
       ended = true;
@@ -942,7 +917,7 @@ function sendFile(file, view, report) {
     const failed = () => finish("Upload interrupted. Try again.");
     function resetTimeout() {
       clearTimeout(timer);
-      timer = setTimeout(failed, 40000);
+      timer = setTimeout(failed, 65000);
     }
     resetTimeout();
     signal.addEventListener("abort", abort, { once: true });
@@ -955,13 +930,19 @@ function sendFile(file, view, report) {
       if (ended) return;
       resetTimeout();
       const ack = new TextDecoder().decode(data);
-      if (ack === "done") return offset === file.size ? finish() : failed();
+      if (ack === "done") {
+        if (offset !== file.size) return failed();
+        report(file.size);
+        return finish();
+      }
       if (ack === "full") return finish(limitMessage);
-      if (ack === "invalid") return finish("Choose a shorter filename without slashes, hidden prefixes or control characters.");
-      if (ack !== "ready" && ack !== "next") return failed();
-      report(file.size ? Math.floor(offset * 100 / file.size) : 100);
-      if (offset < file.size) {
-        const end = Math.min(offset + 256 * 1024, file.size);
+      if (ack === "disk") return finish("The server is low on disk space.");
+      if (ack === "invalid") return finish("Check the filename and size. Avoid slashes and control characters.");
+      if (ack === "next") confirmed += chunk;
+      else if (ack !== "ready") return failed();
+      report(confirmed);
+      while (offset < file.size && offset - confirmed < 4 * chunk) {
+        const end = Math.min(offset + chunk, file.size);
         socket.send(file.slice(offset, end));
         offset = end;
       }
@@ -976,23 +957,34 @@ async function syncUploads(deleteId, files = []) {
   updateSelection();
   const list = byId("uploads");
   const signal = view.controller.signal;
-  const buttons = () => [byId("uploads-clear"), byId("upload-pick"), ...list.querySelectorAll("button, input")];
+  const buttons = () => [storageFilter, storageMore, byId("uploads-clear"), byId("upload-pick"), ...list.querySelectorAll("button, input")];
   buttons().forEach(button => { button.disabled = true; });
   updateClearWorkspaceButton();
   uploadStatus.textContent = "";
   try {
     if (files.length) {
-      const total = [...view.uploads, ...files].reduce((sum, f) => sum + f.size, 0);
-      if (files.length + view.uploads.length > 4 || total > 32 * 1024 * 1024) throw Error(t(limitMessage));
+      const total = storedBytes(files);
+      if (storedBytes(view.uploads) + total > uploadLimit) throw Error(t(limitMessage));
       progress.hidden = false;
+      const bar = progress.querySelector("progress");
+      bar.value = 0;
+      let completed = 0;
       for (const [i, file] of files.entries()) {
         if (signal.aborted) return;
-        await sendFile(file, view, percent => {
-          progress.querySelector("progress").value = (i * 100 + percent) / files.length;
-          uploadStatus.textContent = t("Uploading {0} of {1} · {2}%", i + 1, files.length, percent);
+        let lastReport = -Infinity;
+        await sendFile(file, view, bytes => {
+          const now = performance.now();
+          if (now - lastReport < 150 && bytes < file.size) return;
+          lastReport = now;
+          const count = completed + bytes;
+          const percent = total ? Math.floor(count * 100 / total) : 100;
+          bar.value = percent;
+          uploadStatus.textContent = t("Uploading {0} of {1} · {2}%", i + 1, files.length, percent)
+            + " · " + fileSize(count) + " / " + fileSize(total);
         });
+        completed += file.size;
       }
-      if (dataView === view) uploadStatus.textContent = t("Ready to attach.");
+      if (dataView === view) uploadStatus.textContent = t(view.choice ? "Ready to attach." : "Saved on this server.");
     } else if (deleteId !== undefined) {
       await request("/api/session/delete-uploads", { server: view.server, id: deleteId }, signal);
     }
@@ -1004,13 +996,15 @@ async function syncUploads(deleteId, files = []) {
       try {
         const previous = view.uploads;
         view.uploads = await request("/api/session/uploads", undefined, signal);
-        view.selected = new Set([...view.selected].filter(id => view.uploads.some(f => f.id === id)));
+        const available = new Set(view.uploads.map(file => file.id));
+        view.selected = new Set([...view.selected].filter(id => available.has(id)));
         if (view.choice && files.length) {
-          const added = view.uploads.filter(file => !previous.some(old => old.id === file.id));
+          const oldIds = new Set(previous.map(file => file.id));
+          const added = view.uploads.filter(file => !oldIds.has(file.id));
           if (view.choice.multiple) added.forEach(file => view.selected.add(file.id));
           else if (added.length === 1) view.selected = new Set([added[0].id]);
         }
-        if (dataView === view) list.replaceChildren(...view.uploads.map(uploadRow));
+        if (dataView === view) renderStorage(view, true);
       } catch (error) {
         if (dataView === view) uploadStatus.textContent = error.message;
       }
@@ -1018,7 +1012,7 @@ async function syncUploads(deleteId, files = []) {
         view.uploading = false;
         updateSelection();
         buttons().forEach(button => { button.disabled = false; });
-        byId("uploads-clear").disabled = !list.childElementCount;
+        byId("uploads-clear").disabled = !view.uploads.length;
         updateClearWorkspaceButton();
       }
     }
@@ -1032,7 +1026,7 @@ picker.addEventListener("change", () => {
 });
 byId("upload-cancel").addEventListener("click", () => dataView?.abortUpload?.());
 byId("uploads-clear").addEventListener("click", () => {
-  if (confirm(t("Clear all temporary uploads?"))) syncUploads(null);
+  if (dataView && confirm(t("Permanently delete all saved uploads on server {0}?", dataView.server))) syncUploads(null);
 });
 uploadTarget.addEventListener("dragover", (event) => {
   event.preventDefault();
@@ -1102,6 +1096,8 @@ function closeData() {
   dataView = undefined;
   byId("uploads").replaceChildren();
   byId("uploads-status").textContent = "";
+  byId("storage-usage").hidden = storageFilter.hidden = storageMore.hidden = true;
+  storageFilter.value = "";
   byId("upload-files").value = "";
   byId("upload-progress").hidden = true;
   byId("files").replaceChildren();
@@ -1232,8 +1228,8 @@ clearWorkspaceButton.addEventListener("click", () => {
   const view = dataView;
   if (!view || !active || switching || ending || clearWorkspaceButton.disabled) return;
   const server = view.server;
-  if (!confirm(t("Permanently clear the entire workspace on server {0}?\n\n", server)
-      + t("This deletes browsing history, downloads, Chrome tabs, website logins and cached files, then disconnects this server."))) return;
+  if (!confirm(t("Clear the browser workspace on server {0}?\n\n", server)
+      + t("This clears history, downloads, tabs, website logins and caches, then disconnects. Files in server storage are kept."))) return;
   closeData();
   leaveWorkspace("/api/clear-workspace", { server }, t("The workspace on server {0} has been cleared.", server), t("Could not confirm that the workspace was cleared. Please try again."));
 });
