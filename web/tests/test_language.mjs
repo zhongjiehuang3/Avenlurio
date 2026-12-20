@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { browserLanguage, serverMessage, t } from "../static/language.js";
+import { browserLanguage, fileSize, serverMessage, t } from "../static/language.js";
 
 test("the sign-in language starts in English without browser storage", () => {
   assert.equal(browserLanguage(), "en-GB");
@@ -24,4 +24,13 @@ test("Chinese selection applies to errors and live server labels", async () => {
   } finally {
     delete globalThis.sessionStorage;
   }
+});
+
+test("file sizes keep small attachments visible", () => {
+  assert.equal(fileSize(0), "0 B");
+  assert.equal(fileSize(1023), "1023 B");
+  assert.equal(fileSize(1024), "1 KB");
+  assert.equal(fileSize(2432), "2.38 KB");
+  assert.equal(fileSize(2 * 1024 ** 2), "2 MB");
+  assert.equal(fileSize(-1), "—");
 });

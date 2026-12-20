@@ -8,6 +8,9 @@ from unittest.mock import AsyncMock, Mock, patch
 from aiohttp import WSServerHandshakeError, web
 from aiohttp.test_utils import TestClient, TestServer
 
+from dbus_next import Message, Variant
+
+from file_picker import CHOOSER, ROOT
 from app import COOKIE, ORIGIN, Gateway, SessionTicket, workspace_cookie
 from browser import Desktop, Slot, Viewer, Workspace, write_json
 from browser_options import BrowserOptions
@@ -109,13 +112,80 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
                 status = await ws.receive_bytes()
             return status
 
+    def open_chooser(self, multiple=False, directory=False):
+        picker = self.desktop.picker
+        picker.bus = Mock(connected=True)
+        picker.handle(Message(
+            sender=":1.22", serial=42, path=ROOT, interface=CHOOSER, member="OpenFile",
+            signature="ssa{sv}", body=["", "", {
+                "handle_token": Variant("s", "test"), "multiple": Variant("b", multiple),
+                "directory": Variant("b", directory),
+            }],
+        ))
+        return picker
+
+    async def test_only_selected_attachments_reach_requesting_chrome(self):
+        viewer = self.desktop.viewer
+        files = viewer.uploads = Uploads(self.desktop.runtime)
+        for name in ("文档.js", "other.txt"):
+            self.assertEqual(await self.transfer(name, b"hello"), b"done")
+        ids = list(files.files)
+        async with self.client.ws_connect(
+            "/api/session/tabs?node=de", protocols=("binary",), headers=self.upload_headers()
+        ) as ws:
+            self.assertEqual(await ws.receive_bytes(timeout=2), b"0")
+            picker = self.open_chooser(multiple=True)
+            choice = json.loads(await ws.receive_bytes(timeout=2))["picker"]
+            self.assertTrue(choice["multiple"])
+            self.assertFalse(picker.select(Viewer(self.device), choice["id"], ids))
+            self.assertFalse(picker.select(viewer, "stale", ids))
+            for selection in (["../workspace.json"], ids * 2, [None], None):
+                await ws.send_bytes(json.dumps({"id": choice["id"], "files": selection}).encode())
+                self.assertTrue(json.loads(await ws.receive_bytes(timeout=2))["pickerError"])
+            picker.bus.send.assert_not_called()
+            await ws.send_bytes(json.dumps({"id": choice["id"], "files": ids}).encode())
+            self.assertIsNone(json.loads(await ws.receive_bytes(timeout=2))["picker"])
+            result = picker.bus.send.call_args.args[0]
+            self.assertEqual(result.destination, ":1.22")
+            self.assertEqual(result.body[1]["uris"].value, [
+                (files.directory / item["id"] / item["name"]).as_uri() for item in files.items()
+            ])
+            self.assertFalse(picker.select(viewer, choice["id"], ids))
+
+    async def test_chooser_cancel_directory_and_stale_files(self):
+        viewer = self.desktop.viewer
+        files = viewer.uploads = Uploads(self.desktop.runtime)
+        picker = self.open_chooser(directory=True)
+        await asyncio.sleep(0)
+        self.assertIsNone(picker.pending)
+        self.assertEqual(picker.bus.send.call_args.args[0].body, [1, {}])
+        for name in ("first", "second"):
+            self.assertEqual(await self.transfer(name, b"hello"), b"done")
+        ids = list(files.files)
+        picker = self.open_chooser()
+        key = picker.pending.id
+        self.assertFalse(picker.select(viewer, key, ids))
+        path = files.directory / ids[0] / "first"
+        path.unlink()
+        path.symlink_to(files.directory / ids[1] / "second")
+        self.assertFalse(picker.select(viewer, key, ids[:1]))
+        files.clear()
+        self.assertFalse(picker.select(viewer, key, ids[:1]))
+        self.assertTrue(picker.select(viewer, key, []))
+        self.assertEqual(picker.bus.send.call_args.args[0].body, [1, {}])
+        files.close()
+        reconnect = Uploads(self.desktop.runtime)
+        self.assertNotEqual(files.directory, reconnect.directory)
+        self.assertFalse(path.exists())
+        reconnect.close()
+
     async def test_upload_relay_duplicates_quota_and_clear(self):
         files = self.desktop.viewer.uploads = Uploads(self.desktop.runtime)
         body = b"a" * (CHUNK + 300)
         self.assertEqual(await self.transfer("文档.txt", body), b"done")
-        self.assertEqual((files.directory / "文档.txt").read_bytes(), body)
+        self.assertEqual((files.directory / files.items()[0]["id"] / "文档.txt").read_bytes(), body)
         self.assertEqual(await self.transfer("文档.txt", b"second"), b"done")
-        self.assertEqual((files.directory / "文档 (1).txt").read_bytes(), b"second")
+        self.assertEqual((files.directory / files.items()[1]["id"] / "文档 (1).txt").read_bytes(), b"second")
         self.assertEqual(await self.transfer("empty", b""), b"done")
         self.assertEqual(await self.transfer("fourth", b"4"), b"done")
         self.assertEqual(await self.transfer("fifth", b"5"), b"full")

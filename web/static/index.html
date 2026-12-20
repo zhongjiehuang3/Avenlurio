@@ -106,6 +106,7 @@
 
   <dialog id="data-dialog" aria-labelledby="data-title">
     <h2 id="data-title">Manage data</h2>
+    <p id="picker-hint" hidden></p>
     <section class="data-section" aria-labelledby="uploads-title">
       <div class="data-section-heading">
         <h3 id="uploads-title">Temporary uploads</h3>
@@ -118,7 +119,7 @@
           Upload files
         </button>
         <span>or drop files here</span>
-        <small>Up to 4 files · 32 MiB total</small>
+        <small>Up to 4 files · 32 MB total</small>
       </div>
       <div id="upload-progress" hidden>
         <progress max="100" value="0" aria-label="Upload progress"></progress>
@@ -126,7 +127,7 @@
       </div>
       <ul id="uploads" class="data-entries"></ul>
       <p id="uploads-status" class="data-status" role="status"></p>
-      <p class="upload-help">On the remote site, choose a file from Uploads. Files are removed from Ave when the display disconnects or you switch servers.</p>
+      <p class="upload-help">Use the website’s upload button, select your files here, then choose Attach. Ave removes temporary files when you disconnect or switch servers.</p>
     </section>
     <section class="data-section" aria-labelledby="downloads-title">
       <div class="data-section-heading">
@@ -147,7 +148,8 @@
     </section>
     <form method="dialog" class="dialog-actions">
       <button id="clear-workspace" type="button">Clear entire workspace</button>
-      <button autofocus>Close</button>
+      <button id="data-close" autofocus>Close</button>
+      <button id="attach-files" class="primary" type="button" hidden disabled>Attach</button>
     </form>
   </dialog>
 

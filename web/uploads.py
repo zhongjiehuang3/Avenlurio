@@ -5,6 +5,8 @@ import contextlib
 import json
 import os
 import secrets
+import stat
+import tempfile
 import unicodedata
 from pathlib import Path
 
@@ -37,16 +39,47 @@ def file_info(payload):
 
 class Uploads:
     def __init__(self, runtime):
-        self.directory = runtime / "Uploads"
-        self.directory.mkdir(mode=0o700, exist_ok=True)
-        if self.directory.is_symlink():
+        root = runtime / "Uploads"
+        root.mkdir(mode=0o700, exist_ok=True)
+        if root.is_symlink():
             raise RuntimeError("Unsafe upload directory")
+        # Never reuse a file URL from a previous display connection.
+        self.directory = Path(tempfile.mkdtemp(dir=root))
+        self.identities = {}
         self.files = {}
         self.pending = None
         self.task = None
 
     def items(self):
         return list(self.files.values())
+
+    def selection(self, ids, multiple):
+        """Resolve a viewer selection. An empty list cancels, None rejects a stale choice."""
+        if not isinstance(ids, list) or len(ids) > (COUNT if multiple else 1):
+            return None
+        uris = []
+        for key in ids:
+            if not isinstance(key, str) or key not in self.files:
+                return None
+            item = self.files[key]
+            path = self.directory / key / item["name"]
+            try:
+                info = path.lstat()
+            except OSError:
+                return None
+            if (
+                not stat.S_ISREG(info.st_mode) or info.st_size != item["size"]
+                or (info.st_dev, info.st_ino) != self.identities[key]
+                or path.parent.is_symlink() or self.directory.is_symlink() or self.directory.parent.is_symlink()
+            ):
+                return None
+            uris.append(path.as_uri())
+        return uris if len(set(uris)) == len(uris) else None
+
+    def close(self):
+        self.clear()
+        with contextlib.suppress(FileNotFoundError):
+            self.directory.rmdir()
 
     def clear(self):
         if self.task:
@@ -62,8 +95,12 @@ class Uploads:
         elif not isinstance(key, str) or key not in self.files:
             raise web.HTTPNotFound()
         else:
-            (self.directory / self.files[key]["name"]).unlink(missing_ok=True)
+            folder = self.directory / key
+            (folder / self.files[key]["name"]).unlink(missing_ok=True)
+            with contextlib.suppress(FileNotFoundError):
+                folder.rmdir()
             del self.files[key]
+            del self.identities[key]
 
     async def receive(self, request):
         if self.task:
@@ -115,14 +152,22 @@ class Uploads:
                 remaining -= len(message.data)
                 if remaining:
                     await ws.send_bytes(b"next")
-        # Hard linking publishes the complete file atomically without overwriting a namesake.
+        info = partial.stat()
+        # A file input can retain its URL after deletion. Never reuse that path.
+        names = {item["name"] for item in self.files.values()}
         for index in range(COUNT + 1):
             source = Path(name)
             label = name if not index else f"{source.stem} ({index}){source.suffix}"
-            try:
-                os.link(partial, self.directory / label)
-            except FileExistsError:
+            if label in names:
                 continue
+            folder = self.directory / key
+            folder.mkdir(mode=0o700)
+            try:
+                os.link(partial, folder / label)
+            except OSError:
+                folder.rmdir()
+                raise
+            self.identities[key] = (info.st_dev, info.st_ino)
             self.files[key] = {"id": key, "name": label, "size": size}
             await ws.send_bytes(b"done")
             return

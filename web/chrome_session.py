@@ -38,18 +38,6 @@ class ChromeSession:
         default.mkdir(mode=0o700, parents=True, exist_ok=True)
         downloads = self.cache / "downloads"
         downloads.mkdir(mode=0o700, exist_ok=True)
-        uploads = self.socket.parent / "Uploads"
-        uploads.mkdir(mode=0o700, exist_ok=True)
-        # Chrome may remember a previous folder. Keep a shortcut in GTK as well.
-        for gtk in ("gtk-3.0", "gtk-4.0"):
-            bookmarks = (
-                Path(self.env.get("XDG_CONFIG_HOME", self.cache / ".config")) / gtk / "bookmarks"
-            )
-            bookmarks.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            lines = bookmarks.read_text().splitlines() if bookmarks.exists() else []
-            shortcut = f"{uploads.as_uri()} Uploads"
-            if shortcut not in lines:
-                bookmarks.write_text("\n".join([shortcut, *lines]) + "\n")
         preferences = default / "Preferences"
         fresh = not preferences.is_file()
         prefs = {} if fresh else json.loads(preferences.read_text(encoding="utf-8"))
@@ -58,7 +46,7 @@ class ChromeSession:
             "accept_languages", f"{language},{language.split('-')[0]}"
         )
         prefs.setdefault("session", {})["restore_on_startup"] = 1
-        prefs.setdefault("selectfile", {})["last_directory"] = str(uploads)
+        prefs.get("selectfile", {}).pop("last_directory", None)
         prefs.setdefault("download", {}).update(
             default_directory=str(downloads), prompt_for_download=False
         )

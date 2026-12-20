@@ -1,4 +1,4 @@
-import { t, browserLanguage, initialiseLanguage, changeLanguage, serverMessage } from "./language.js";
+import { t, fileSize, browserLanguage, initialiseLanguage, changeLanguage, serverMessage } from "./language.js";
 import { RemoteAudio } from "./audio.js";
 import { RemoteMicrophone } from "./microphone.js";
 import { normalPixels, reducedPixels, watchDisplay, watchVideo } from "./stream.js";
@@ -342,13 +342,30 @@ function connectTabCount() {
   socket.binaryType = "arraybuffer";
   socket.addEventListener("message", (event) => {
     if (tabCountSocket !== socket || !(event.data instanceof ArrayBuffer)) return;
-    const count = Number(new TextDecoder().decode(event.data));
+    const text = new TextDecoder().decode(event.data);
+    if (text.startsWith("{")) {
+      const message = JSON.parse(text);
+      if (message.pickerError && dataView?.choice) {
+        dataView.submitted = false;
+        syncUploads().then(() => {
+          if (dataView?.choice) uploadStatus.textContent = t("File unavailable. Check your selection.");
+        });
+      } else if (message.picker) {
+        openData(message.picker);
+      } else if (dataView?.choice) {
+        closeData();
+        rfb?.focus();
+      }
+      return;
+    }
+    const count = Number(text);
     if (!Number.isSafeInteger(count) || count < 0) return;
     showTabCount(count);
   });
   socket.addEventListener("close", () => {
     if (tabCountSocket !== socket) return;
     tabCountSocket = undefined;
+    if (dataView?.choice) closeData();
     showTabCount();
     if (connected) tabCountRetry = setTimeout(connectTabCount, 2000);
   });
@@ -840,15 +857,61 @@ const uploadTarget = byId("upload-target");
 const picker = byId("upload-files");
 const uploadStatus = byId("uploads-status");
 const progress = byId("upload-progress");
-const limitMessage = "Up to 4 files · 32 MiB total";
+const limitMessage = "Up to 4 files · 32 MB total";
+
+const attachFiles = byId("attach-files");
+
+function fileSizeLabel(bytes) {
+  const label = document.createElement("small");
+  label.textContent = fileSize(bytes);
+  if (Number.isSafeInteger(bytes)) {
+    label.title = t("{0} bytes", bytes.toLocaleString(browserLanguage()));
+    label.setAttribute("aria-label", label.title);
+  }
+  return label;
+}
+
+function updateSelection() {
+  const view = dataView;
+  const count = view?.selected.size || 0;
+  attachFiles.disabled = !count || view.uploading || view.submitted;
+  attachFiles.textContent = t("Attach") + (count ? " (" + count + ")" : "");
+}
+
+function submitChoice(view, files) {
+  if (!view?.choice || view.submitted || tabCountSocket?.readyState !== WebSocket.OPEN) return;
+  view.submitted = true;
+  updateSelection();
+  tabCountSocket.send(new TextEncoder().encode(JSON.stringify({ id: view.choice.id, files })));
+}
+
+attachFiles.addEventListener("click", () => {
+  if (dataView?.choice && !attachFiles.disabled) submitChoice(dataView, [...dataView.selected]);
+});
 
 function uploadRow(file) {
   const row = document.createElement("li");
   const name = document.createElement("span");
   name.textContent = file.name;
   name.dir = "auto";
-  const size = document.createElement("small");
-  size.textContent = file.size < 1024 ? file.size + " B" : (file.size / 1024 / 1024).toFixed(2) + " MiB";
+  const size = fileSizeLabel(file.size);
+  const view = dataView;
+  if (view.choice) {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = view.choice.multiple ? "checkbox" : "radio";
+    input.name = "attachment";
+    input.checked = view.selected.has(file.id);
+    input.addEventListener("change", () => {
+      if (!view.choice.multiple) view.selected.clear();
+      if (input.checked) view.selected.add(file.id);
+      else view.selected.delete(file.id);
+      updateSelection();
+    });
+    label.append(input, name, size);
+    row.append(label);
+    return row;
+  }
   const remove = Object.assign(document.createElement("button"), { type: "button", textContent: t("Delete") });
   remove.setAttribute("aria-label", t("Delete {0}", file.name));
   remove.addEventListener("click", () => syncUploads(file.id));
@@ -908,11 +971,12 @@ function sendFile(file, view, report) {
 
 async function syncUploads(deleteId, files = []) {
   const view = dataView;
-  if (!view || view.uploading || !connected || switching || ending) return;
+  if (!view || view.uploading || view.submitted || !connected || switching || ending) return;
   view.uploading = true;
+  updateSelection();
   const list = byId("uploads");
   const signal = view.controller.signal;
-  const buttons = () => [byId("uploads-clear"), byId("upload-pick"), ...list.querySelectorAll("button")];
+  const buttons = () => [byId("uploads-clear"), byId("upload-pick"), ...list.querySelectorAll("button, input")];
   buttons().forEach(button => { button.disabled = true; });
   updateClearWorkspaceButton();
   uploadStatus.textContent = "";
@@ -928,7 +992,7 @@ async function syncUploads(deleteId, files = []) {
           uploadStatus.textContent = t("Uploading {0} of {1} · {2}%", i + 1, files.length, percent);
         });
       }
-      if (dataView === view) uploadStatus.textContent = t("Uploaded to the remote Uploads folder.");
+      if (dataView === view) uploadStatus.textContent = t("Ready to attach.");
     } else if (deleteId !== undefined) {
       await request("/api/session/delete-uploads", { server: view.server, id: deleteId }, signal);
     }
@@ -938,13 +1002,21 @@ async function syncUploads(deleteId, files = []) {
     if (dataView === view) {
       progress.hidden = true;
       try {
+        const previous = view.uploads;
         view.uploads = await request("/api/session/uploads", undefined, signal);
+        view.selected = new Set([...view.selected].filter(id => view.uploads.some(f => f.id === id)));
+        if (view.choice && files.length) {
+          const added = view.uploads.filter(file => !previous.some(old => old.id === file.id));
+          if (view.choice.multiple) added.forEach(file => view.selected.add(file.id));
+          else if (added.length === 1) view.selected = new Set([added[0].id]);
+        }
         if (dataView === view) list.replaceChildren(...view.uploads.map(uploadRow));
       } catch (error) {
         if (dataView === view) uploadStatus.textContent = error.message;
       }
       if (dataView === view) {
         view.uploading = false;
+        updateSelection();
         buttons().forEach(button => { button.disabled = false; });
         byId("uploads-clear").disabled = !list.childElementCount;
         updateClearWorkspaceButton();
@@ -986,7 +1058,7 @@ function downloadRow(file) {
       updateDownloads(file.id);
     }
   });
-  row.append(link, remove);
+  row.append(link, fileSizeLabel(file.size), remove);
   return row;
 }
 
@@ -1026,6 +1098,7 @@ async function updateDownloads(deleteId) {
 
 function closeData() {
   dataView?.controller.abort();
+  dataDialog.removeAttribute("data-choosing");
   dataView = undefined;
   byId("uploads").replaceChildren();
   byId("uploads-status").textContent = "";
@@ -1105,21 +1178,44 @@ async function updateHistory({ more = false, deleteId } = {}) {
   }
 }
 
-dataButton.addEventListener("click", () => {
+function openData(choice = null) {
   if (!connected || switching || ending) return;
-  dataView = {
-    controller: new AbortController(), server: serverId, uploads: [], before: null, historyPending: false, downloadsPending: false,
-  };
-  byId("data-title").textContent = t("Files & data · Server {0}", serverId);
+  if (dataView?.choice?.id && dataView.choice.id === choice?.id) return;
+  const wasOpen = dataDialog.open;
+  if (dataView?.uploading && choice) {
+    dataView.choice = choice;
+  } else {
+    dataView?.controller.abort();
+    dataView = {
+      controller: new AbortController(), server: serverId, uploads: [], before: null,
+      historyPending: false, downloadsPending: false, choice, selected: new Set(),
+    };
+    byId("uploads").replaceChildren();
+  }
+  dataDialog.toggleAttribute("data-choosing", !!choice);
+  byId("data-title").textContent = t(choice ? "Attach files · Server {0}" : "Files & data · Server {0}", serverId);
+  byId("data-close").textContent = t(choice ? "Cancel" : "Close");
+  byId("picker-hint").hidden = !choice;
+  if (choice) byId("picker-hint").textContent = t(choice.multiple ?
+    "Choose files or upload them from this device. The requesting site can read the files you attach." :
+    "Choose one file or upload it from this device. The requesting site can read it when you attach it.");
+  attachFiles.hidden = !choice;
+  picker.multiple = !choice || choice.multiple;
+  updateSelection();
   byId("history-more").hidden = true;
   closeTools();
-  dataDialog.showModal();
+  if (!wasOpen) dataDialog.showModal();
   syncUploads();
-  updateDownloads();
-  updateHistory();
-});
+  if (!choice) {
+    updateDownloads();
+    updateHistory();
+  }
+}
+dataButton.addEventListener("click", () => openData());
 dataDialog.addEventListener("close", () => {
-  if (!dataDialog.open) closeData();
+  if (dataDialog.open) return;
+  submitChoice(dataView, []);
+  closeData();
 });
 byId("downloads-clear").addEventListener("click", () => {
   if (dataView && !dataView.downloadsPending && confirm(t("Clear all downloads on server {0}?", dataView.server))) {

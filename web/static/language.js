@@ -39,14 +39,20 @@ const chinese = {
   "Clear uploads": "清空上传",
   "Upload files": "上传文件",
   "or drop files here": "或将文件拖到这里",
-  "Up to 4 files · 32 MiB total": "最多 4 个文件 · 合计 32 MiB",
-  "On the remote site, choose a file from Uploads. Files are removed from Ave when the display disconnects or you switch servers.": "在远程网站点击选择文件，从 Uploads 文件夹选取。远程画面断开或切换服务器时，Ave 会自动清空上传文件。",
+  "Up to 4 files · 32 MB total": "最多 4 个文件 · 合计 32 MB",
+  "Use the website’s upload button, select your files here, then choose Attach. Ave removes temporary files when you disconnect or switch servers.": "在远程网站点击上传，在这里选中文件并点「添加附件」。断开连接或切换服务器时，Ave 会清空临时文件。",
+  "Attach": "添加附件",
+  "Attach files · Server {0}": "添加附件 · 服务器 {0}",
+  "Choose one file or upload it from this device. The requesting site can read it when you attach it.": "选择一个文件，或从这台设备上传。点击「添加附件」后，发起请求的网站就能读取该文件。",
+  "Choose files or upload them from this device. The requesting site can read the files you attach.": "选择文件，或从这台设备上传。点击「添加附件」后，发起请求的网站就能读取选中的文件。",
+  "File unavailable. Check your selection.": "文件不可用，请重新选择。",
+  "{0} bytes": "{0} 字节",
   "Upload progress": "上传进度",
   "Upload cancelled.": "已取消上传。",
   "Upload interrupted. Try again.": "上传中断，请重试。",
   "Choose a shorter filename without slashes, hidden prefixes or control characters.": "请缩短文件名，去除斜杠、开头的点或控制字符。",
   "Clear all temporary uploads?": "清空所有临时上传文件？",
-  "Uploaded to the remote Uploads folder.": "已上传至远程浏览器的 Uploads 文件夹。",
+  "Ready to attach.": "已上传，可添加为附件。",
   "Files & data · Server {0}": "文件与数据 · 服务器 {0}",
   "Uploading {0} of {1} · {2}%": "正在上传第 {0} 个，共 {1} 个 · {2}%",
   "Downloads": "下载文件",
@@ -174,6 +180,19 @@ export function t(message, ...args) {
 
 // A running workspace may still use the previous message catalogue.
 const legacyErrors = new Map(Object.entries(chinese).map(([en, zh]) => [zh, en]));
+// Keep the byte count available on hover and to screen readers.
+export function fileSize(bytes) {
+  if (!Number.isSafeInteger(bytes) || bytes < 0) return "—";
+  if (bytes < 1024) return bytes + " B";
+  const units = ["KB", "MB", "GB", "TB"];
+  let size = bytes / 1024, index = 0;
+  while (size >= 1024 && index < units.length - 1) {
+    size /= 1024;
+    index++;
+  }
+  return Number(size.toFixed(2)) + " " + units[index];
+}
+
 export function serverMessage(message) {
   if (typeof message !== "string" || !message) return "";
   message = legacyErrors.get(message) || message;

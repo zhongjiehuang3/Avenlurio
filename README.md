@@ -18,7 +18,7 @@ Enter the shared password and select a server or leave **Automatic** selected. E
 - Enable Pinyin to enter Simplified Chinese in remote pages and the address bar. Turn it off to release the dictionary from memory. On a phone, focus the remote input first and use the text entry tool to open the local keyboard.
 - Interacting with a page starts remote audio and video. Control sound from the toolbar. If YouTube requests verification, sign in on the YouTube page. On phones, the entire window fits the screen and the tools menu groups typing, sound and data management.
 - Grant microphone access in your local browser and, when asked, on the remote site. Disconnecting or switching servers turns the microphone off.
-- In **Files & data**, choose **Upload files** on a phone, tablet or computer. Desktop users can also drop files onto the upload area. In the remote website’s file picker, select **Uploads** and choose the file. The site receives a file only after you select it there. Uploads are limited to four files and 32 MiB combined per connection. Duplicates are numbered.
+- In **Files & data**, use **Upload files** or drag files into the upload area. When a website requests an attachment, choose a temporary file or upload one directly from this device. Click **Attach** to share the selection with the site. The private Chrome file portal only lists completed uploads from the current display connection. Folder selection is disabled. The limit is four files and 32 MiB combined. Sizes use 1,024 bytes per KB. Duplicate names are numbered.
 - Cancel a transfer, delete an item or use **Clear uploads** at any time. Sign-out, a server switch or a lost display connection clears temporary uploads, including partial files. This does not recall copies already sent to a website. Chrome sessions are shared, so sign out of sensitive sites before leaving.
 - **Files & data** lets you view, reopen or delete history entries and save or delete downloads. Each workspace holds up to four files of 32 MiB each. The next person on that server can see retained history and downloads.
 - Clearing the workspace deletes history, downloads, tabs, website sessions and caches on the selected server, then signs you out. Signing out alone leaves the workspace intact. Closing the page releases control and a valid cookie lets the same browser reconnect.
@@ -56,6 +56,8 @@ python3 -m pip install -r web/requirements.txt
 ```
 
 These checks exercise the gateway, workspace and browser logic. A full remote desktop also needs the system services described below.
+
+Run `PYTHONPATH=. xvfb-run -a dbus-run-session -- python3 tests/chooser_smoke.py` from `web` with Chromium and xdotool installed. This starts a temporary profile and sends a small JavaScript file only to a loopback page. On upgrade install the updated requirements (including `dbus-next`), the worker and managed policy together. Restart the browser slot when idle. Repeat this check with `CHROME` set to the managed binary before changing Chrome versions.
 
 ## Installation and maintenance
 

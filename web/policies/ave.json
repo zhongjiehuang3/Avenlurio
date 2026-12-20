@@ -1,7 +1,7 @@
 {
   "URLBlocklist": ["*"],
   "URLAllowlist": ["http://*", "https://*", "about:blank"],
-  "AllowFileSelectionDialogs": false,
+  "AllowFileSelectionDialogs": true,
   "BrowserGuestModeEnabled": false,
   "BrowserAddPersonEnabled": false,
   "PasswordManagerEnabled": false,

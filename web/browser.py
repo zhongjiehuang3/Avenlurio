@@ -22,6 +22,7 @@ from aiohttp import WSMsgType, web
 from browser_options import BrowserOptions, start_options
 from chrome_session import ChromeSession
 from desktop import DesktopServices, stop_process, wait_for_socket
+from file_picker import FilePicker
 from history import MAX_VISIT_ID, BrowsingHistory
 from uploads import Uploads
 
@@ -169,6 +170,8 @@ class Desktop:
         self.viewer = None
         self.idle_since = time.monotonic()
         self.tab_changes = set()
+        self.portal_watch = None
+        self.picker = FilePicker(lambda: self.viewer, self.notify_tab_change)
         self.tab_count = 0
         self.stopping = False
         self.stalled_memory_checks = 0
@@ -238,10 +241,23 @@ class Desktop:
         )
         self.services = DesktopServices(self.runtime, self.data, env)
         await self.services.start()
+        await self.picker.start(self.services.env["DBUS_SESSION_BUS_ADDRESS"])
         self.chrome = ChromeSession(
             self.runtime, self.data, self.services.env, self.options, self.chrome_event
         )
         await self.chrome.start()
+        # Some Chrome versions only query the portal when the first file input opens.
+        self.portal_watch = asyncio.create_task(self.monitor_portal())
+
+    async def monitor_portal(self):
+        try:
+            await self.picker.bus.wait_for_disconnect()
+        except (EOFError, OSError):
+            pass
+        if not self.stopping and self.chrome.healthy:
+            # Never let a session fall back to a general-purpose desktop file dialog.
+            with contextlib.suppress(ProcessLookupError):
+                self.chrome.process.terminate()
 
     def notify_tab_change(self):
         for changed in self.tab_changes:
@@ -324,7 +340,10 @@ class Desktop:
         return await self.chrome.command("navigate", url=url) is True
 
     def healthy(self):
-        return self.xvnc.returncode is None and self.chrome.healthy
+        return (
+            self.xvnc.returncode is None and self.chrome.healthy
+            and self.picker.bus.connected
+        )
 
     def idle_long_enough(self, pressure):
         timeout = IDLE_SLEEP_AFTER if pressure == MemoryPressure.NORMAL else PRESSURE_SLEEP_AFTER
@@ -348,6 +367,9 @@ class Desktop:
         self.notify_tab_change()
         if self.chrome is not None:
             await self.chrome.stop()
+        self.picker.stop()
+        if self.portal_watch:
+            await asyncio.gather(self.portal_watch, return_exceptions=True)
         if self.services:
             await self.services.stop()
         for process in (self.window_manager, self.xvnc):
@@ -392,7 +414,7 @@ async def display(request, desktop):
     return ws
 
 
-async def tab_counts(request, desktop):
+async def tab_counts(request, desktop, viewer):
     ws = web.WebSocketResponse(
         heartbeat=25, protocols=("binary",), max_msg_size=1024, compress=False
     )
@@ -401,16 +423,34 @@ async def tab_counts(request, desktop):
     desktop.tab_changes.add(changed)
 
     async def send_counts():
-        last_count = None
-        while not desktop.stopping:
+        last_count = last_prompt = None
+        while not desktop.stopping and desktop.viewer is viewer:
             changed.clear()
             count = desktop.tab_count
             if count != last_count:
                 await ws.send_bytes(str(count).encode("ascii"))
                 last_count = count
+            prompt = desktop.picker.prompt(viewer)
+            if prompt != last_prompt:
+                await ws.send_bytes(json.dumps({"picker": prompt}).encode())
+                last_prompt = prompt
             await changed.wait()
 
-    tasks = (asyncio.create_task(send_counts()), asyncio.create_task(ws.receive()))
+    async def receive_choices():
+        async for message in ws:
+            if message.type != WSMsgType.BINARY or desktop.viewer is not viewer:
+                break
+            try:
+                data = json.loads(message.data)
+            except (ValueError, RecursionError):
+                break
+            if not isinstance(data, dict):
+                break
+            key = data.get("id")
+            if not desktop.picker.select(viewer, key, data.get("files")):
+                await ws.send_bytes(json.dumps({"pickerError": True}).encode())
+
+    tasks = (asyncio.create_task(send_counts()), asyncio.create_task(receive_choices()))
     try:
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:
@@ -479,7 +519,7 @@ class Slot:
                     self.workspace.options,
                 )
                 await desktop.start()
-            except (OSError, RuntimeError, ValueError) as error:
+            except (OSError, RuntimeError, ValueError, asyncio.TimeoutError) as error:
                 logging.error("Browser did not start: %.2400s", error)
                 if desktop is not None:
                     await desktop.stop()
@@ -631,7 +671,8 @@ class Slot:
                 return await display(request, desktop)
             finally:
                 # Remove completed and partial files before another device can attach.
-                viewer.uploads.clear()
+                desktop.picker.cancel()
+                viewer.uploads.close()
                 desktop.viewer = None
                 desktop.idle_since = time.monotonic()
                 streams = tuple(viewer.streams)
@@ -667,7 +708,7 @@ class Slot:
                 if action == "upload":
                     return await viewer.uploads.receive(request)
                 if action == "tabs":
-                    return await tab_counts(request, desktop)
+                    return await tab_counts(request, desktop, viewer)
                 if action == "microphone":
                     return await desktop.services.microphone(request)
                 return await desktop.services.audio(request)

@@ -235,9 +235,24 @@ dialog::backdrop { background: #060910a8; }
 #upload-target small { margin-left: auto; }
 #upload-pick, #upload-progress { display: flex; align-items: center; gap: 0.5rem; }
 #upload-progress progress { flex: 1; accent-color: var(--accent); }
-#uploads li { grid-template-columns:minmax(0, 1fr) auto auto; }
+#files li, #uploads li { grid-template-columns:minmax(0, 1fr) auto auto; }
 #uploads span { min-width: 0; overflow-wrap: anywhere; flex: 1; }
-#uploads small { color: var(--muted); white-space: nowrap; }
+#files small, #uploads small { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+#picker-hint { color: var(--muted); font-size: .93rem; line-height: 1.6; margin: .5rem 0 1rem; }
+#data-dialog[data-choosing] :is(.data-section:not([aria-labelledby="uploads-title"]), #clear-workspace, .upload-help) {
+  display: none;
+}
+#data-dialog[data-choosing] #uploads li { display: block; padding: .28rem 0; border: 0; }
+#uploads label {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: .72rem;
+  padding: .85rem; border: 1px solid var(--border); border-radius: .75rem; margin: 0;
+  color: inherit; cursor: pointer;
+}
+#uploads label:hover { background: #202f3d; }
+#uploads label:has(:checked) { border-color: var(--accent); background: #162e31; }
+#uploads input { padding: 0; width: 1.12rem; height: 1.12rem; min-height: 0; margin: 0; accent-color: var(--accent); }
+#attach-files { min-height: 44px; }
+#attach-files:disabled { cursor: default; }
 .upload-help { font-size: 0.88rem; color: var(--muted); margin: 0.55rem 0 0; }
 #upload-target span, #upload-target small { font-size: 0.85rem; color: var(--muted); }
 @media (pointer: coarse) {
