@@ -63,6 +63,7 @@ class DesktopServices:
         }
         self.bus = self.sound = self.clipboard = self.audio_task = None
         self.microphone_task = None
+        self.retiring = set()
         self.input_lock = asyncio.Lock()
         self.sound_lock = asyncio.Lock()
 
@@ -112,9 +113,11 @@ class DesktopServices:
                 "--disable-shm=yes",
                 "-n",
                 "-L",
-                "module-null-sink sink_name=ave format=s16le rate=48000 channels=2",
+                # Keep the virtual devices on a short clock even before a web
+                # page starts consuming the microphone or playing a reply.
+                "module-null-sink sink_name=ave format=s16le rate=48000 channels=2 norewinds=1",
                 "-L",
-                f"module-null-sink sink_name=ave_mic format=s16le rate={MICROPHONE_RATE} channels=1",
+                f"module-null-sink sink_name=ave_mic format=s16le rate={MICROPHONE_RATE} channels=1 norewinds=1",
                 "-L",
                 "module-remap-source master=ave_mic.monitor source_name=ave_microphone source_properties=device.description=Ave_Microphone",
                 "-L",
@@ -156,6 +159,26 @@ class DesktopServices:
             keys = ("ctrl+v", "Return") if submit else ("ctrl+v",)
             await self.command("xdotool", "key", "--clearmodifiers", "--delay", "100", *keys)
 
+    async def finish_voice(self, slot, ws, process, tasks=()):
+        # A simultaneous display disconnect can cancel the HTTP handler while
+        # it is already draining the audio pipe. Give cleanup its own lifetime
+        # and keep the slot occupied until the child has actually exited.
+        async def retire():
+            try:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                await stop_process(process)
+            finally:
+                if ws.prepared:
+                    await ws.close(drain=False)
+
+        cleanup = asyncio.create_task(retire())
+        setattr(self, slot, cleanup)
+        self.retiring.add(cleanup)
+        cleanup.add_done_callback(self.retiring.discard)
+        await asyncio.shield(cleanup)
+
     async def audio(self, request):
         if self.audio_task is not None and not self.audio_task.done():
             raise web.HTTPConflict()
@@ -189,22 +212,33 @@ class DesktopServices:
                 "-nostdin",
                 "-f",
                 "pulse",
+                # The input is a known PCM device. Avoid a long stream probe.
+                "-probesize",
+                "32",
+                "-analyzeduration",
+                "1",
                 "-fragment_size",
                 "3840",
                 "-i",
                 "ave.monitor",
+                # A steady sample clock avoids gaps from PulseAudio's
+                # wall-clock timestamps when the capture thread wakes late.
+                "-af",
+                "asetpts=N/SR/TB",
                 "-c:a",
                 "libopus",
                 "-application",
-                "lowdelay",
+                "audio",
                 "-b:a",
-                "64k",
+                "96k",
+                "-frame_duration",
+                "20",
                 "-f",
                 "webm",
                 "-live",
                 "1",
                 "-cluster_time_limit",
-                "80",
+                "40",
                 "-flush_packets",
                 "1",
                 "pipe:1",
@@ -217,14 +251,7 @@ class DesktopServices:
             if not ws.prepared:
                 raise web.HTTPServiceUnavailable() from None
         finally:
-            try:
-                for task in tasks:
-                    task.cancel()
-                await asyncio.gather(*tasks, return_exceptions=True)
-                await stop_process(capture)
-                await ws.close(drain=False)
-            finally:
-                self.audio_task = None
+            await self.finish_voice("audio_task", ws, capture, tasks)
         if capture and capture.returncode not in (0, -15, -9, 255):
             logging.warning("Session audio capture ended with exit code %s", capture.returncode)
         return ws
@@ -282,17 +309,15 @@ class DesktopServices:
             if not ws.prepared:
                 raise web.HTTPServiceUnavailable() from None
         finally:
-            try:
-                await stop_process(playback)
-                await ws.close(drain=False)
-            finally:
-                self.microphone_task = None
+            await self.finish_voice("microphone_task", ws, playback)
         return ws
 
     async def stop(self):
         streams = [task for task in (self.audio_task, self.microphone_task) if task is not None]
         for task in streams:
-            task.cancel()
+            if task not in self.retiring:
+                task.cancel()
         await asyncio.gather(*streams, return_exceptions=True)
+        await asyncio.gather(*self.retiring, return_exceptions=True)
         for process in (self.clipboard, self.sound, self.bus):
             await stop_process(process)

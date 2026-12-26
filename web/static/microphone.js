@@ -29,19 +29,31 @@ export class RemoteMicrophone {
       const context = session.context = new AudioContext({ sampleRate, latencyHint: "interactive" });
       if (context.sampleRate !== sampleRate) throw new Error("Microphone sample rate is unavailable");
       const capture = navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      }).then((stream) => {
+        audio: { channelCount: { ideal: 1 }, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      }).then(async (stream) => {
         if (this.session !== session) {
           stream.getTracks().forEach((track) => track.stop());
           return;
         }
         session.stream = stream;
-        for (const track of stream.getAudioTracks()) track.enabled = !session.paused;
+        for (const track of stream.getAudioTracks()) {
+          track.enabled = !session.paused;
+          // The reply is HTML audio. WebRTC-only cancellation may miss it.
+          const modes = track.getCapabilities?.().echoCancellation;
+          if (Array.isArray(modes) && modes.includes("all")) {
+            await track.applyConstraints({
+              echoCancellation: { exact: "all" }, channelCount: { ideal: 1 },
+              noiseSuppression: true, autoGainControl: true,
+            }).catch(() => {}); // Keep the original native echo canceller.
+          }
+        }
       });
       await Promise.all([context.resume(), context.audioWorklet.addModule(worklet), capture]);
       if (this.session !== session) return;
 
       const node = session.node = new AudioWorkletNode(context, "ave-microphone", {
+        // Capture only. Do not open a second, silent speaker path at 16 kHz.
+        numberOfOutputs: 0,
         channelCount: 1,
         channelCountMode: "explicit",
         processorOptions: { boundedDelivery: true },
@@ -58,7 +70,7 @@ export class RemoteMicrophone {
       };
       node.addEventListener("processorerror", () => this.fail(session, t("Local microphone processing stopped. Enable the microphone again.")));
       const source = session.source = context.createMediaStreamSource(session.stream);
-      source.connect(node).connect(context.destination);
+      source.connect(node);
       for (const track of session.stream.getAudioTracks()) {
         track.addEventListener("ended", () => this.fail(session, t("The local microphone stopped. Check the device and enable it again.")));
       }

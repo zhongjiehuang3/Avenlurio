@@ -97,6 +97,7 @@ const audio = new RemoteAudio(audioElement, () => socketUrl("audio"), (reason) =
 if (microphoneButton && toolsButton) toolsButton.before(microphoneButton);
 
 function renderMicrophone(state) {
+  audio.setDuplex(state !== "off");
   if (!microphoneButton) return;
   const action = { off: t("Enable microphone"), starting: t("Cancel microphone setup"), retrying: t("Cancel microphone reconnection"), active: t("Mute microphone") }[state];
   microphoneButton.textContent = { starting: t("Starting"), retrying: t("Reconnecting") }[state] ?? t("Microphone");
@@ -607,15 +608,31 @@ async function switchServer(node) {
   else await recover();
 }
 
+let audioStatusTimer;
+function showAudioStatus() {
+  const label = byId("audio-status");
+  const status = audio.stats();
+  label.hidden = !status;
+  if (status) {
+    label.textContent = t("Audio buffer {0} ms · Stalls {1}", status.bufferMs, status.stalls);
+    label.title = t("Buffered sound and playback interruptions on this audio connection");
+  }
+}
+
 serverSwitch?.addEventListener("click", () => {
   const selected = savedServer();
   for (const button of serverDialog.querySelectorAll("[data-node]")) {
     button.setAttribute("aria-pressed", String(button.dataset.node === selected));
   }
   serverDialog.showModal();
+  showAudioStatus();
+  audioStatusTimer = setInterval(showAudioStatus, 1000);
   refreshServerAvailability();
 });
-serverDialog?.addEventListener("close", refreshServerAvailability);
+serverDialog?.addEventListener("close", () => {
+  clearInterval(audioStatusTimer);
+  refreshServerAvailability();
+});
 serverDialog?.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-node]");
   if (button) switchServer(button.dataset.node);

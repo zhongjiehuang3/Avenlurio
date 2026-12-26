@@ -179,6 +179,7 @@ dialog::backdrop { background: #060910a8; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.85rem; }
 #server-title { margin: 0; font-size: 1.1rem; }
 #display-latency { margin: 0.45rem 0 0; color: var(--accent); font-variant-numeric: tabular-nums; }
+#audio-status { margin: .35rem 0 0; font-size: .93rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 #server-hint { margin: 0.45rem 0 0.9rem; color: var(--muted); }
 .server-options { display: grid; gap: 0.45rem; }
 .server-options button { display: flex; align-items: center; justify-content: space-between; gap: 0.65rem; text-align: left; }

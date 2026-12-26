@@ -41,6 +41,8 @@ const chinese = {
   "Video mode · {0} fps": "视频模式 · {0} 帧/秒",
   "Type text": "输入文字",
   "Enable audio": "开启声音",
+  "Audio buffer {0} ms · Stalls {1}": "声音缓冲 {0} 毫秒 · 卡顿 {1} 次",
+  "Buffered sound and playback interruptions on this audio connection": "当前声音连接已缓冲的时长和播放中断次数",
   "Enable microphone": "开启麦克风",
   "Manage data": "管理数据",
   "Sign out on this device and keep the server workspace": "退出当前设备，保留服务器工作区",
