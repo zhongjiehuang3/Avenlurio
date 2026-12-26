@@ -7,7 +7,7 @@ from aiohttp import WSCloseCode, WSMsgType, web
 
 
 MICROPHONE_RATE = 16000
-MICROPHONE_FRAME_SIZE = MICROPHONE_RATE // 50 * 2
+MICROPHONE_FRAME_SIZE = MICROPHONE_RATE // 100 * 2  # 10 ms of mono S16LE
 VOICE_IDLE_TIMEOUT = 8
 VOICE_WRITE_TIMEOUT = 3
 
@@ -279,7 +279,8 @@ class DesktopServices:
                 "--format=s16le",
                 f"--rate={MICROPHONE_RATE}",
                 "--channels=1",
-                "--latency-msec=40",
+                "--latency-msec=32",
+                "--process-time-msec=8",
                 stdin=asyncio.subprocess.PIPE,
             )
             pipe = playback.stdin.transport.get_extra_info("pipe")
@@ -290,17 +291,28 @@ class DesktopServices:
             await ws.prepare(request)
             clock = asyncio.get_running_loop().time
             acknowledge_at = clock()
+            received = 0
             async for message in ws:
-                if message.type != WSMsgType.BINARY or len(message.data) != MICROPHONE_FRAME_SIZE:
+                # Existing clients send 20 ms. New clients start that way,
+                # then switch to 10 ms on the first numbered receipt.
+                if message.type != WSMsgType.BINARY or len(message.data) not in (
+                    MICROPHONE_FRAME_SIZE, 2 * MICROPHONE_FRAME_SIZE
+                ):
                     await ws.close(code=WSCloseCode.UNSUPPORTED_DATA, drain=False)
                     break
                 playback.stdin.write(message.data)
                 await asyncio.wait_for(playback.stdin.drain(), 1)
+                received = (received + 1) & 0xFFFFFFFF
                 now = clock()
                 if now >= acknowledge_at:
-                    # Older clients ignore this WebSocket message.
-                    await asyncio.wait_for(ws.send_bytes(b"\x01"), VOICE_WRITE_TIMEOUT)
-                    acknowledge_at = now + 1
+                    # Count only actual writes. No audio or timestamps in replies.
+                    legacy = len(message.data) == 2 * MICROPHONE_FRAME_SIZE
+                    if legacy:
+                        await asyncio.wait_for(ws.send_bytes(b"\x01"), VOICE_WRITE_TIMEOUT)
+                    if not legacy or received == 1:
+                        receipt = b"\x02" + received.to_bytes(4, "big")
+                        await asyncio.wait_for(ws.send_bytes(receipt), VOICE_WRITE_TIMEOUT)
+                    acknowledge_at = now + 0.5
         except asyncio.TimeoutError:
             if not ws.prepared:
                 raise web.HTTPServiceUnavailable() from None

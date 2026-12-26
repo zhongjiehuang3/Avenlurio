@@ -2,8 +2,78 @@ import { t } from "./language.js";
 const sampleRate = 16000;
 const worklet = new URL("./microphone-worklet.js", import.meta.url);
 const reconnectDelays = [500, 1500, 3000, 6000, 8000];
-const maximumBufferedBytes = 5 * sampleRate / 50 * 2;
+const bytesPerMs = sampleRate * 2 / 1000;
+const queueLimitMs = 60;
 const stallMs = 6000;
+const captureOptions = {
+  channelCount: { ideal: 1 }, latency: { ideal: 0.01 },
+  echoCancellation: true, noiseSuppression: true, autoGainControl: true,
+};
+
+// A fresh link per socket keeps sequence numbers and partial frames local to
+// that connection. Timestamps never leave the browser.
+export class MicrophoneLink {
+  sent = 0;
+  confirmed = 0;
+  droppedMs = 0;
+  times = new Float64Array(1024);
+
+  constructor(socket) {
+    this.socket = socket;
+  }
+
+  push({ pcm, endSample, lost }, currentTime, now) {
+    this.droppedMs += lost * 10;
+    const stale = currentTime - endSample / sampleRate > queueLimitMs / 1000;
+    if (lost || stale) {
+      if (this.half) this.droppedMs += 10;
+      this.half = null;
+      if (stale) {
+        this.droppedMs += 10;
+        return;
+      }
+    }
+    // Pair 10 ms frames until the server advertises numbered receipts.
+    if (this.half) {
+      const pair = new Uint8Array(pcm.byteLength * 2);
+      pair.set(new Uint8Array(this.half));
+      pair.set(new Uint8Array(pcm), pcm.byteLength);
+      pcm = pair.buffer;
+      this.half = null;
+    } else if (!this.confirmed) {
+      this.half = pcm;
+      return;
+    }
+    if (this.socket.bufferedAmount + pcm.byteLength > queueLimitMs * bytesPerMs) {
+      this.droppedMs += pcm.byteLength / bytesPerMs;
+      return;
+    }
+    this.socket.send(pcm);
+    this.sent++;
+    this.times[this.sent % this.times.length] = now;
+  }
+
+  acknowledge(data, now) {
+    if (!(data instanceof ArrayBuffer)) return false;
+    const view = new DataView(data);
+    if (data.byteLength === 1) return view.getUint8(0) === 1;
+    if (data.byteLength !== 5 || view.getUint8(0) !== 2) return false;
+    const index = view.getUint32(1);
+    if (index <= this.confirmed || index > this.sent || this.sent - index >= this.times.length) return false;
+    this.confirmed = index;
+    this.receivedAt = now;
+    this.roundTrip = Math.round(now - this.times[index % this.times.length]);
+    return true;
+  }
+
+  stats(now) {
+    return {
+      roundTrip: now - this.receivedAt < 2500 ? this.roundTrip : null,
+      queuedMs: Math.ceil(this.socket.bufferedAmount / bytesPerMs) + (this.half ? 10 : 0),
+      droppedMs: this.droppedMs,
+    };
+  }
+}
 
 export class RemoteMicrophone {
   constructor(streamUrl, update, notice) {
@@ -17,6 +87,10 @@ export class RemoteMicrophone {
     else this.start();
   }
 
+  stats() {
+    return this.session?.link?.stats(performance.now()) ?? null;
+  }
+
   async start() {
     if (!navigator.mediaDevices?.getUserMedia || !globalThis.AudioWorkletNode) {
       this.notice(t("Microphone access is unavailable in this browser."));
@@ -28,9 +102,7 @@ export class RemoteMicrophone {
     try {
       const context = session.context = new AudioContext({ sampleRate, latencyHint: "interactive" });
       if (context.sampleRate !== sampleRate) throw new Error("Microphone sample rate is unavailable");
-      const capture = navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: { ideal: 1 }, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      }).then(async (stream) => {
+      const capture = navigator.mediaDevices.getUserMedia({ audio: captureOptions }).then(async (stream) => {
         if (this.session !== session) {
           stream.getTracks().forEach((track) => track.stop());
           return;
@@ -42,8 +114,7 @@ export class RemoteMicrophone {
           const modes = track.getCapabilities?.().echoCancellation;
           if (Array.isArray(modes) && modes.includes("all")) {
             await track.applyConstraints({
-              echoCancellation: { exact: "all" }, channelCount: { ideal: 1 },
-              noiseSuppression: true, autoGainControl: true,
+              ...captureOptions, echoCancellation: { exact: "all" },
             }).catch(() => {}); // Keep the original native echo canceller.
           }
         }
@@ -56,16 +127,14 @@ export class RemoteMicrophone {
         numberOfOutputs: 0,
         channelCount: 1,
         channelCountMode: "explicit",
-        processorOptions: { boundedDelivery: true },
+        processorOptions: { boundedDelivery: true, shortFrames: true },
       });
       node.port.onmessage = ({ data }) => {
         if (this.session !== session) return;
         node.port.postMessage(null);
         session.lastCapture = performance.now();
-        const socket = session.socket;
-        if (!session.paused && socket?.readyState === WebSocket.OPEN &&
-            socket.bufferedAmount + data.byteLength <= maximumBufferedBytes) {
-          socket.send(data);
+        if (!session.paused && session.socket?.readyState === WebSocket.OPEN) {
+          session.link?.push(data, context.currentTime, session.lastCapture);
         }
       };
       node.addEventListener("processorerror", () => this.fail(session, t("Local microphone processing stopped. Enable the microphone again.")));
@@ -101,20 +170,18 @@ export class RemoteMicrophone {
       clearTimeout(session.deadline);
       const openedAt = performance.now();
       session.lastCapture = openedAt;
-      let lastAcknowledged = session.acknowledgements ? openedAt : undefined;
+      const link = session.link = new MicrophoneLink(socket);
+      let lastAcknowledged = openedAt;
       socket.addEventListener("message", ({ data }) => {
-        if (session.socket === socket && data instanceof ArrayBuffer &&
-            data.byteLength === 1 && new Uint8Array(data)[0] === 1) {
-          session.acknowledgements = true;
-          lastAcknowledged = performance.now();
-        }
+        const now = performance.now();
+        if (session.socket === socket && link.acknowledge(data, now)) lastAcknowledged = now;
       });
       session.watchdog = setInterval(() => {
         const now = performance.now();
         if (now - session.lastCapture > stallMs) {
           session.context.resume().catch(() => {});
           dropped();
-        } else if (lastAcknowledged !== undefined && now - lastAcknowledged > stallMs) {
+        } else if (now - lastAcknowledged > stallMs) {
           dropped();
         } else if (now - openedAt >= 10000) {
           session.retries = 0;
@@ -130,6 +197,7 @@ export class RemoteMicrophone {
     clearInterval(session.watchdog);
     const socket = session.socket;
     session.socket = null;
+    session.link = null;
     socket?.close();
   }
 

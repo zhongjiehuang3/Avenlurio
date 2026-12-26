@@ -610,6 +610,16 @@ async function switchServer(node) {
 
 let audioStatusTimer;
 function showAudioStatus() {
+  const input = microphone.stats();
+  const panel = byId("mic-status");
+  panel.hidden = !input;
+  if (input) {
+    byId("mic-timing").textContent = input.roundTrip === null
+      ? t("Waiting for microphone receipt…")
+      : t("Microphone round trip {0} ms", input.roundTrip);
+    byId("mic-backlog").textContent = t("Local queue {0} ms · Dropped locally {1} ms", input.queuedMs, input.droppedMs);
+    panel.title = t("Time from sending a microphone packet to receiving Ave’s acknowledgement. Excludes speech recognition.");
+  }
   const label = byId("audio-status");
   const status = audio.stats();
   label.hidden = !status;
@@ -626,7 +636,7 @@ serverSwitch?.addEventListener("click", () => {
   }
   serverDialog.showModal();
   showAudioStatus();
-  audioStatusTimer = setInterval(showAudioStatus, 1000);
+  audioStatusTimer = setInterval(showAudioStatus, 500);
   refreshServerAvailability();
 });
 serverDialog?.addEventListener("close", () => {
