@@ -14,6 +14,9 @@ Enter the shared password and select a server or leave **Automatic** selected. E
 - Check availability on the sign-in screen or in the server menu. Moving to a server with an existing workspace resumes it. When creating a new workspace, Ave tries to open the current page.
 - The server menu shows display round-trip time, including network and queuing delays. The website may need additional time to respond. A slow connection activates low-bandwidth mode until the next connection.
 - New sessions start with an empty tab. The restore control shows the number of open tabs and brings back a minimised window. Opening a URL also restores it.
+- In a loaded article, choose **Read** (under **Tools** on phones). Adjust the text size or switch to dark paper. **Back** or Esc restores the remote page at its original position. This pauses display updates and audio while keeping the workspace connected. The microphone switches off and needs a new click to resume.
+- Reading mode uses a snapshot of visible text. It omits media, links as actions, form controls and embedded frames. Very long pages show a partial article notice. Return to the browser for the rest, for interactive sites or to refresh a changing article.
+- **Video mode** sends a lower-resolution H.264 stream on compatible browsers. Exit video before selecting **Read**. If decoding stalls, Ave returns to standard browsing.
 - Focus a remote field, then use **Type text** with the keyboard and input methods on your device.
 - Interacting with a page starts remote audio. Control sound from the toolbar. If YouTube requests verification, sign in on the YouTube page. On phones, the entire window fits the screen and the tools menu groups typing, sound and data management.
 - Grant microphone access in your local browser and, when asked, on the remote site. Disconnecting or switching servers turns the microphone off.
@@ -23,6 +26,10 @@ Enter the shared password and select a server or leave **Automatic** selected. E
 - Clearing the browser workspace deletes history, downloads, tabs, website sessions and caches on the selected server, then signs you out. Signing out alone leaves the workspace intact. Closing the page releases control and a valid cookie lets the same browser reconnect.
 
 ## How it works
+
+**Reading mode** uses a separate, signed Chrome extension. Its HTTP and HTTPS access allows a single isolated script to run in the active top-level document on demand. The session connector retains its original permissions. The gateway requires the requesting origin, signed session, selected node and controlling viewer. The browser worker rechecks the viewer before releasing a result. A snapshot contains the hostname, title, text blocks and a truncation flag. It is rendered as text and never stored by Ave. The budget is 480 blocks or about 48 KB before compression. The remote tab still runs, so changes on the site may continue to use server memory and network bandwidth.
+
+For upgrades, rebuild the viewer, install the updated app and run the Chrome integration installer with `--integration-only` before restarting the idle browser worker and gateway. Keep both extension signing keys in the protected configuration directory. The original connector and the reader have independent native messaging channels.
 
 The domain has two IPv4 addresses, one for Lightsail in London and one for ECS in Frankfurt. Nginx terminates TLS on port 443. Automatic selection tries the previous workspace first. For a new workspace, the London gateway compares load and favours Frankfurt when scores are close to leave headroom for MySQL. Missing readings or readings older than 25 seconds trigger round-robin selection. A full or unavailable server sends the request to the other node. Manual selection pins the session. If both servers are unavailable, the reachable gateway reports the outage.
 

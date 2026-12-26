@@ -125,6 +125,39 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
         ))
         return picker
 
+    async def test_reading_requires_current_viewer_and_server(self):
+        command = AsyncMock()
+        self.desktop.chrome = Mock(command=command)
+        path = "/api/session/reader?node=de"
+        self.assertEqual((await self.post(path, {}, cookie=False))[0], 401)
+        self.assertEqual((await self.post(path, {}, origin="https://example.org"))[0], 403)
+        self.assertEqual((await self.post(path, {}, device="c" * 32))[0], 409)
+        self.assertEqual((await self.post("/api/session/reader?node=uk", {}))[0], 401)
+        self.assertEqual((await self.post("/api/session/reader", {}))[0], 409)
+        command.assert_not_awaited()
+        data = {
+            "host": "example.org", "title": "A <b>title</b>", "truncated": False,
+            "blocks": [{"kind": "paragraph", "text": "可见文字" * 100}],
+        }
+        command.return_value = data
+        async with self.client.post(path, headers=self.upload_headers(), json={}) as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(await response.json(), data)
+            self.assertIn(response.headers["Content-Encoding"], {"gzip", "deflate"})
+        command.assert_awaited_once_with("reader")
+        for invalid in (None, {**data, "html": "<img>"}, {**data, "host": "user@example.org"},
+                        {**data, "blocks": [{"kind": "script", "text": "1"}]},
+                        {**data, "blocks": [{"kind": "code", "text": "x" * 65536}]}):
+            command.return_value = invalid
+            self.assertEqual((await self.post(path, {}))[0], 422)
+
+        def reconnect(action):
+            self.desktop.viewer = Viewer(self.device)
+            return data
+
+        command.side_effect = reconnect
+        self.assertEqual((await self.post(path, {}))[0], 409)
+
     async def test_only_selected_attachments_reach_requesting_chrome(self):
         viewer = self.desktop.viewer
         files = self.slot.uploads

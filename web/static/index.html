@@ -67,6 +67,8 @@
       <div class="actions" id="toolbar-actions">
         <button type="button" data-ui-language lang="zh-CN">中文</button>
         <button id="text-button" type="button">Type text</button>
+        <button id="reader-mode" type="button" aria-haspopup="dialog" aria-controls="reader" disabled>Read</button>
+        <button id="video-mode" type="button" aria-pressed="false" disabled>Video mode</button>
         <button id="sound" type="button" aria-pressed="false" disabled>Enable audio</button>
         <button id="microphone" type="button" aria-pressed="false" disabled>Enable microphone</button>
         <button id="data-button" type="button" aria-haspopup="dialog" aria-controls="data-dialog" disabled>Files &amp; data</button>
@@ -83,6 +85,34 @@
       <p class="page-notice" id="page-notice" role="status" hidden></p>
     </div>
   </main>
+
+  <dialog id="reader" aria-label="Reading mode">
+    <header class="reader-bar">
+      <button id="reader-back" type="button" title="Return to the remote browser">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+        Back
+      </button>
+      <span class="reader-label">Reading mode</span>
+      <span id="reader-percent"></span>
+      <div class="reader-controls">
+        <button type="button" id="reader-smaller" aria-label="Smaller text" title="Smaller text">A−</button>
+        <button type="button" id="reader-larger" aria-label="Larger text" title="Larger text">A+</button>
+      </div>
+      <button type="button" id="reader-night" aria-pressed="false" aria-label="Dark paper" title="Dark paper">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20.8 14.5A9.3 9.3 0 0 1 9.5 3.2a9.3 9.3 0 1 0 11.3 11.3Z"/></svg>
+      </button>
+    </header>
+    <progress id="reader-progress" aria-label="Reading progress" value="0" max="100"></progress>
+    <div id="reader-scroll" tabindex="0" autofocus>
+      <p id="reader-status" role="status"></p>
+      <article id="reader-article" hidden>
+        <div id="reader-host" dir="ltr"></div>
+        <h1 id="reader-title" dir="auto"></h1>
+        <div id="reader-body"></div>
+        <p id="reader-limit" hidden>This is a partial article. Return to the remote browser to continue reading.</p>
+      </article>
+    </div>
+  </dialog>
 
   <dialog id="server-dialog" aria-labelledby="server-title" aria-describedby="server-hint">
     <h2 id="server-title">Switch server</h2>

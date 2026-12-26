@@ -1,7 +1,8 @@
 import { t, fileSize, browserLanguage, initialiseLanguage, changeLanguage, serverMessage } from "./language.js";
 import { RemoteAudio } from "./audio.js";
 import { RemoteMicrophone } from "./microphone.js";
-import { normalPixels, reducedPixels, watchDisplay } from "./stream.js";
+import { createReader } from "./reader.js";
+import { normalPixels, reducedPixels, watchDisplay, watchVideo } from "./stream.js";
 
 initialiseLanguage();
 
@@ -23,6 +24,7 @@ const loginServer = byId("login-server");
 const loginLanguage = byId("login-language");
 const logoutButton = byId("logout");
 const soundButton = byId("sound");
+const videoButton = byId("video-mode");
 const microphoneButton = byId("microphone");
 const toolsButton = byId("toolbar-tools");
 const toolbarActions = byId("toolbar-actions");
@@ -49,6 +51,7 @@ const routeRetryDelay = 60000;
 const retryRouteAfter = new Map();
 const deviceViews = typeof BroadcastChannel === "function" ? new BroadcastChannel("ave-device-views") : null;
 let rfb;
+let videoMode = false;
 let serverId;
 let sessionNode;
 let streamRoute;
@@ -75,6 +78,7 @@ let availabilityRequest;
 let availabilityUpdatedAt = -Infinity;
 const composing = new Set();
 const audioRetryNotice = () => t("Audio disconnected. Reconnecting…");
+const videoRetryNotice = () => t("Video interrupted. Returning to standard mode.");
 const audio = new RemoteAudio(audioElement, () => socketUrl("audio"), (reason) => {
   clearTimeout(audioStableTimer);
   if (reason) {
@@ -103,6 +107,22 @@ function renderMicrophone(state) {
 
 renderMicrophone("off");
 const microphone = new RemoteMicrophone(() => socketUrl("microphone"), renderMicrophone, showNotice);
+const reader = createReader({
+  load: signal => request("/api/session/reader", {}, signal),
+  pause() {
+    rfb.setReading(true);
+    clearTimeout(audioRetryTimer);
+    clearTimeout(audioStableTimer);
+    audio.stop();
+    microphone.stop();
+  },
+  resume() {
+    if (!connected || !rfb) return;
+    rfb.setReading(false);
+    rfb.focus();
+    if (soundWanted) audio.start();
+  },
+});
 audioElement.addEventListener("playing", () => {
   if (byId("page-notice").textContent === audioRetryNotice()) showNotice("");
   clearTimeout(audioStableTimer);
@@ -362,8 +382,14 @@ function disconnectTabCount() {
 
 function setConnected(value) {
   connected = value;
+  reader.setAvailable(value && typeof rfb?.setReading === "function", videoMode);
   renderServer();
   soundButton.disabled = !value;
+  videoButton.disabled = !value || !rfb?.videoSupported;
+  videoButton.textContent = videoMode ? t("Exit video") : t("Video mode");
+  videoButton.setAttribute("aria-pressed", String(videoMode));
+  videoButton.title = value && !rfb?.videoSupported ? t("This browser cannot decode the video.") :
+    videoMode ? t("Return to standard browsing mode") : t("Prioritise smooth playback over image quality");
   if (microphoneButton) microphoneButton.disabled = !value;
   if (restoreWindowButton) restoreWindowButton.disabled = !value;
   dataButton.disabled = !value || ending;
@@ -392,9 +418,16 @@ function scheduleRecovery(message = t("Browser disconnected")) {
   reconnectTimer = setTimeout(recover, delay ?? 15000);
 }
 
+function fallbackVideo() {
+  if (!videoMode) return;
+  videoMode = false;
+  showNotice(videoRetryNotice());
+}
+
 function displayLost(current) {
   if (rfb !== current || !active) return;
-  if (streamRoute && !connected) retryRouteAfter.set(streamRoute.kind, performance.now() + routeRetryDelay);
+  if (videoMode) fallbackVideo();
+  else if (streamRoute && !connected) retryRouteAfter.set(streamRoute.kind, performance.now() + routeRetryDelay);
   clearTimeout(handshakeTimer);
   clearTimeout(stableTimer);
   microphone.pauseConnection();
@@ -404,7 +437,7 @@ function displayLost(current) {
   scheduleRecovery();
 }
 
-async function connect(session) {
+async function connect(session, reuseRoute) {
   if (!active || rfb || connecting || switching) return;
   const attempt = {};
   connecting = attempt;
@@ -412,13 +445,14 @@ async function connect(session) {
   try {
     const [{ default: RFB }, route] = await Promise.all([
       import(viewerModule),
-      chooseStreamRoute(session, attempt),
+      reuseRoute ?? chooseStreamRoute(session, attempt),
     ]);
     if (!active || connecting !== attempt || switching || ending) return;
     streamRoute = route;
-    const limited = route?.probeMs >= 1500;
+    const limited = !videoMode && route?.probeMs >= 1500;
     const current = new RFB(display, socketUrl("display").href, {
-      wsProtocols: ["binary"],
+      wsProtocols: [videoMode ? "ave-video-v1" : "binary"],
+      videoMode,
       requestOnly: limited,
       maxRemotePixels: limited ? reducedPixels(display.clientWidth, display.clientHeight) : normalPixels,
       // A desktop Chrome window stays at least 500 pixels wide after a device switch.
@@ -428,7 +462,8 @@ async function connect(session) {
     current.qualityLevel = limited ? 0 : 1;
     current.compressionLevel = 2;
     current.scaleViewport = true;
-    current.resizeSession = true;
+    current.resizeSession = !videoMode;
+    current.showDotCursor = videoMode;
     handshakeTimer = setTimeout(() => {
       if (rfb !== current || connected) return;
       displayLost(current);
@@ -439,14 +474,19 @@ async function connect(session) {
       clearTimeout(handshakeTimer);
       setConnected(true);
       const label = byId("display-latency");
-      stopDisplayWatch = watchDisplay(current, display, label, limited);
+      stopDisplayWatch = videoMode ? watchVideo(current, label, () => {
+        displayLost(current);
+        current.disconnect();
+      }) : watchDisplay(current, display, label, limited);
       showStatus("");
+      if (byId("page-notice").textContent === videoRetryNotice()) showNotice("");
       if (soundWanted) audio.start();
       stableTimer = setTimeout(() => { retries = 0; }, 5000);
     });
     current.addEventListener("disconnect", () => displayLost(current));
   } catch {
     if (active && connecting === attempt) {
+      fallbackVideo();
       scheduleRecovery(t("Could not connect to the browser"));
     }
   } finally {
@@ -468,13 +508,14 @@ function cancelRecovery() {
   recovering = undefined;
 }
 
-function closeDisplay() {
+function closeDisplay(keepMicrophone = false) {
   connecting = undefined;
   clearTimeout(handshakeTimer);
   clearTimeout(stableTimer);
   const previous = rfb;
   rfb = undefined;
-  microphone.stop();
+  if (keepMicrophone) microphone.pauseConnection();
+  else microphone.stop();
   setConnected(false);
   streamRoute = undefined;
   previous?.disconnect();
@@ -483,6 +524,7 @@ function closeDisplay() {
 
 function reset(message = "") {
   active = false;
+  videoMode = false;
   sessionNode = undefined;
   cancelRecovery();
   closeDisplay();
@@ -541,6 +583,7 @@ async function switchServer(node) {
     if (!active) return;
     const changedNode = serverIds[session.node] !== serverId;
     if (changedNode) {
+      videoMode = false;
       byId("url").value = "";
     }
     if (changedNode || !connected) closeDisplay();
@@ -584,7 +627,10 @@ retryButton.addEventListener("click", () => {
   recover();
 });
 document.addEventListener("visibilitychange", refreshServerAvailability);
-window.addEventListener("pagehide", () => microphone.stop());
+window.addEventListener("pagehide", () => {
+  reader.close();
+  microphone.stop();
+});
 window.addEventListener("online", () => {
   refreshServerAvailability();
   if (!active || rfb || connecting || recovering || switching) return;
@@ -758,6 +804,23 @@ restoreWindowButton?.addEventListener("click", async () => {
   } catch (error) {
     showNotice(error.message);
   }
+});
+videoButton.addEventListener("click", () => {
+  if (!connected || !rfb?.videoSupported || switching || ending) return;
+  showNotice("");
+  // The worker only allows one viewer. Give the old connection time to
+  // release its slot, then reuse the same authorized route and desktop.
+  const route = streamRoute;
+  const released = new Promise(resolve => {
+    const timer = setTimeout(() => resolve(route), 1200);
+    rfb.addEventListener("disconnect", () => {
+      clearTimeout(timer);
+      setTimeout(() => resolve(route), 100);
+    }, { once: true });
+  });
+  videoMode = !videoMode;
+  closeDisplay(true);
+  connect({}, released);
 });
 soundButton.addEventListener("click", () => {
   showNotice("");

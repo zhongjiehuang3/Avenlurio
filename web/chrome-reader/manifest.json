@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Avenlurio Reader",
+  "version": "1.0",
+  "description": "Returns a plain-text snapshot of the active page when you select Read in Ave.",
+  "permissions": ["nativeMessaging", "scripting", "webNavigation"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": {"service_worker": "background.js"}
+}

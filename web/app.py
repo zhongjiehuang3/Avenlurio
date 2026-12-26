@@ -23,6 +23,7 @@ from aiohttp import (
 )
 from aiohttp.abc import AbstractResolver
 
+import motion
 from auth import DeviceLogouts, password_digest
 from browser_options import (
     BrowserOptions,
@@ -82,6 +83,7 @@ ROUTES = {
     "delete-uploads": "POST",
     "downloads": "GET",
     "navigate": "POST",
+    "reader": "POST",
     "text": "POST",
     "stop": "POST",
     "history": "POST",
@@ -191,14 +193,17 @@ async def secure_response(request, response):
         response.headers["Vary"] = "Origin"
 
 
-async def relay(request, client, url, headers):
+async def relay(request, client, url, headers, *, video=False, remote=False):
+    protocol = motion.PROTOCOL if video else "binary"
+    # Only the node hosting the desktop may request uncompressed pixels.
+    upstream_protocol = protocol if remote else "binary"
     try:
         upstream = await asyncio.wait_for(
             client.ws_connect(
                 url,
                 headers=headers,
                 heartbeat=25,
-                protocols=("binary",),
+                protocols=(upstream_protocol,),
                 max_msg_size=4 * 1024 * 1024,
             ),
             timeout=6,
@@ -218,13 +223,17 @@ async def relay(request, client, url, headers):
         )
         raise web.HTTPGone() from None
     async with upstream:
+        if video and upstream.protocol != upstream_protocol:
+            raise web.HTTPGone()
         downstream = web.WebSocketResponse(
             heartbeat=25,
-            protocols=("binary",),
-            max_msg_size=4 * 1024 * 1024,
+            protocols=(protocol,),
+            max_msg_size=2048 if video else 4 * 1024 * 1024,
             compress=False,
         )
         await downstream.prepare(request)
+        if video and not remote:
+            return await motion.serve(upstream, downstream)
 
         async def copy(source, destination):
             async for message in source:
@@ -856,7 +865,13 @@ class Gateway:
             streams = self.device_streams.setdefault(device, set())
             streams.add(task)
             try:
-                return await relay(request, client, url, headers)
+                video = (
+                    action == "display"
+                    and request.headers.get("Sec-WebSocket-Protocol") == motion.PROTOCOL
+                )
+                return await relay(
+                    request, client, url, headers, video=video, remote=node != self.node
+                )
             finally:
                 streams.discard(task)
                 if not streams:
@@ -879,6 +894,8 @@ class Gateway:
                 if name in upstream.headers
             }
             response = web.StreamResponse(status=upstream.status, headers=headers)
+            if action == "reader" and request.path == "/api/session/reader":
+                response.enable_compression()
             await response.prepare(request)
             try:
                 async for data in upstream.content.iter_chunked(65536):
@@ -922,7 +939,7 @@ class Gateway:
         if not session.device:
             raise web.HTTPUnauthorized()
         if (
-            action in {"upload", "uploads", "delete-uploads"}
+            action in {"upload", "uploads", "delete-uploads", "reader"}
             and request.query.get("node") != session.node
         ):
             return self.server_changed()

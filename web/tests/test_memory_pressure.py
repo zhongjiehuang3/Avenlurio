@@ -49,6 +49,45 @@ class MemoryPressureTests(unittest.TestCase):
 
 
 class ReclaimProtocolTests(unittest.IsolatedAsyncioTestCase):
+    async def test_independent_reader_cannot_complete_browser_commands(self):
+        session = ChromeSession(Path("."), None, {}, None, Mock())
+
+        async def open_channel(event):
+            local, remote = socket.socketpair()
+            reader, writer = await asyncio.open_connection(sock=remote)
+            receiver = asyncio.create_task(session.receive(*await asyncio.open_connection(sock=local)))
+            self.addAsyncCleanup(asyncio.wait_for, receiver, 1)
+            self.addAsyncCleanup(writer.wait_closed)
+            self.addCleanup(writer.close)
+
+            def send(data):
+                body = json.dumps(data).encode()
+                writer.write(HEADER.pack(len(body)) + body)
+
+            async def request():
+                (size,) = HEADER.unpack(await asyncio.wait_for(reader.readexactly(HEADER.size), 1))
+                return json.loads(await reader.readexactly(size))
+
+            send({"event": event})
+            return send, request, writer
+
+        send_reader, read_reader, writer = await open_channel("reader-ready")
+        send_main, read_main, _ = await open_channel("ready")
+        await asyncio.wait_for(session.ready.wait(), 1)
+        reading = asyncio.create_task(session.command("reader"))
+        active = asyncio.create_task(session.command("current-page"))
+        snapshot, url = await asyncio.gather(read_reader(), read_main())
+        self.assertEqual(snapshot["action"], "reader")
+        self.assertEqual(url["action"], "current-page")
+        send_reader({"event": "visit", "url": "https://unrelated.example/"})
+        send_reader({"id": url["id"], "ok": True, "result": "wrong channel"})
+        writer.close()
+        self.assertIsNone(await reading)
+        session.on_event.assert_not_called()
+        send_main({"id": url["id"], "ok": True, "result": "https://example.org/"})
+        self.assertEqual(await active, "https://example.org/")
+        self.assertIsNone(await session.command("reader"))
+
     async def test_legacy_reply_is_responsive_but_disconnect_is_not(self):
         session = ChromeSession(Path("."), None, {}, None, Mock())
         local, remote = socket.socketpair()

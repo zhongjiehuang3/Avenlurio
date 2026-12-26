@@ -43,6 +43,36 @@ FILE_LIMIT = 32 * 1024 * 1024
 PAGE_URL_LIMIT = 4096
 
 
+def reader_snapshot(value):
+    """Only pass bounded, plain text from the browser to the active viewer."""
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"host", "title", "blocks", "truncated"}
+        or not isinstance(value["host"], str)
+        or not re.fullmatch(r"[a-zA-Z0-9.:\[\]_-]{1,300}", value["host"])
+        or not isinstance(value["title"], str)
+        or len(value["title"]) > 256
+        or type(value["truncated"]) is not bool
+        or not isinstance(value["blocks"], list)
+        or not 1 <= len(value["blocks"]) <= 480
+    ):
+        return None
+    for block in value["blocks"]:
+        if (
+            not isinstance(block, dict)
+            or set(block) != {"kind", "text"}
+            or block["kind"] not in ("heading", "paragraph", "code", "item", "quote")
+            or not isinstance(block["text"], str)
+            or not block["text"]
+        ):
+            return None
+    try:
+        data = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+    except UnicodeEncodeError:
+        return None
+    return data if len(data) <= 56 * 1024 else None
+
+
 def write_json(path, value):
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(value), encoding="utf-8")
@@ -683,6 +713,19 @@ class Slot:
             desktop.check_viewer(device)
         else:
             viewer = desktop.require_viewer(device)
+        if action == "reader" and request.method == "POST":
+            if not device:
+                raise web.HTTPForbidden()
+            snapshot = reader_snapshot(await desktop.chrome.command("reader"))
+            if self.desktop is not desktop or desktop.stopping or desktop.viewer is not viewer:
+                raise web.HTTPConflict()
+            if snapshot is None:
+                return web.json_response(
+                    {"error": "No readable article found. Wait for the page to load or try another page."},
+                    status=422,
+                )
+            return web.Response(body=snapshot, content_type="application/json",
+                                headers={"Cache-Control": "no-store"})
         if action in {"upload", "uploads", "delete-uploads"}:
             if viewer.uploads is None or not device:
                 raise web.HTTPForbidden()

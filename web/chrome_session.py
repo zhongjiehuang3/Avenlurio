@@ -25,6 +25,7 @@ class ChromeSession:
         self.on_event = on_event
         self.ready = asyncio.Event()
         self.server = self.process = self.connection = None
+        self.reader_connection = None
         self.pending = {}
         self.serial = 0
 
@@ -110,43 +111,47 @@ class ChromeSession:
             return data
 
         try:
-            if self.connection is not None or await asyncio.wait_for(message(), 3) != {
-                "event": "ready"
-            }:
+            hello = await asyncio.wait_for(message(), 3)
+            # The optional reader can reconnect independently. It never
+            # receives navigation commands or supplies browser events.
+            if hello == {"event": "reader-ready"} and self.reader_connection is None:
+                self.reader_connection = writer
+            elif hello == {"event": "ready"} and self.connection is None:
+                self.connection = writer
+                self.ready.set()
+            else:
                 return
-            if self.connection is not None:
-                return
-            self.connection = writer
-            self.ready.set()
             while True:
                 data = await message()
                 reply_id = data.get("id")
                 if type(reply_id) is int:
-                    reply = self.pending.get(reply_id)
-                    if reply is not None and not reply.done():
-                        reply.set_result(data)
-                elif "event" in data:
+                    pending = self.pending.get(reply_id)
+                    if pending and pending[0] is writer and not pending[1].done():
+                        pending[1].set_result(data)
+                elif self.connection is writer and "event" in data:
                     self.on_event(data)
         except (asyncio.IncompleteReadError, asyncio.TimeoutError, OSError, ValueError):
             pass
         finally:
             if self.connection is writer:
                 self.connection = None
-                for reply in self.pending.values():
-                    if not reply.done():
-                        reply.set_result(None)
+            if self.reader_connection is writer:
+                self.reader_connection = None
+            for owner, reply in self.pending.values():
+                if owner is writer and not reply.done():
+                    reply.set_result(None)
             writer.close()
             with contextlib.suppress(OSError):
                 await writer.wait_closed()
 
     async def command(self, action, **data):
-        writer = self.connection
+        writer = self.reader_connection if action == "reader" else self.connection
         if writer is None:
             return None
         self.serial += 1
         serial = self.serial
         reply = asyncio.get_running_loop().create_future()
-        self.pending[serial] = reply
+        self.pending[serial] = writer, reply
         try:
             body = json.dumps({"id": serial, "action": action, **data}).encode()
             writer.write(HEADER.pack(len(body)) + body)
@@ -196,3 +201,5 @@ class ChromeSession:
             await self.server.wait_closed()
         if self.connection is not None:
             self.connection.close()
+        if self.reader_connection is not None:
+            self.reader_connection.close()

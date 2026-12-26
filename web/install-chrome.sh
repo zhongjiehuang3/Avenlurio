@@ -60,49 +60,57 @@ if [[ "$libraries" == *"not found"* ]]; then
     printf '%s\n' "$libraries" | awk '/not found/'
     exit 1
 fi
-key="$config/chrome-extension.pem"
-if [ ! -s "$key" ]; then
-    (umask 077 && openssl genrsa -out "$stage/key.pem" 2048)
-    install -m 0600 "$stage/key.pem" "$key"
-fi
-pack="$stage/pack"
-install -d -o ave-browser1 -g ave-browser-egress -m 0700 "$pack" "$pack/extension" "$pack/config" "$pack/cache"
-install -o ave-browser1 -g ave-browser-egress -m 0600 "$key" "$pack/key.pem"
-install -m 0644 chrome-extension/{manifest.json,background.js} "$pack/extension/"
-(cd "$pack" && ulimit -c 0 && runuser -u ave-browser1 -- env \
-    XDG_CONFIG_HOME="$pack/config" XDG_CACHE_HOME="$pack/cache" \
-    "$chrome/chrome" --headless --user-data-dir="$pack/profile" \
-    --pack-extension="$pack/extension" --pack-extension-key="$pack/key.pem")
-test -s "$pack/extension.crx"
-openssl pkey -in "$key" -pubout -outform DER | python3 -c '
+install -d -m 0755 "$prefix/chrome-integration" "$prefix/chrome-external" "$prefix/chrome-native" "$prefix/chrome-policies"
+
+# Keep the session connector’s permissions unchanged for existing profiles.
+pack_extension() {
+    local key="$config/chrome-$1.pem"
+    if [ ! -s "$key" ]; then
+        (umask 077 && openssl genrsa -out "$stage/key.pem" 2048)
+        install -m 0600 "$stage/key.pem" "$key"
+    fi
+    local pack="$stage/$1-pack"
+    install -d -o ave-browser1 -g ave-browser-egress -m 0700 "$pack" "$pack/extension" "$pack/config" "$pack/cache"
+    install -o ave-browser1 -g ave-browser-egress -m 0600 "$key" "$pack/key.pem"
+    install -m 0644 "chrome-$1"/{manifest.json,background.js} "$pack/extension/"
+    (cd "$pack" && ulimit -c 0 && runuser -u ave-browser1 -- env \
+        XDG_CONFIG_HOME="$pack/config" XDG_CACHE_HOME="$pack/cache" \
+        "$chrome/chrome" --headless --user-data-dir="$pack/profile" \
+        --pack-extension="$pack/extension" --pack-extension-key="$pack/key.pem")
+    test -s "$pack/extension.crx"
+    openssl pkey -in "$key" -pubout -outform DER | python3 -c '
 import hashlib, sys
 print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:32].translate(
-    str.maketrans("0123456789abcdef", "abcdefghijklmnop")))
+        str.maketrans("0123456789abcdef", "abcdefghijklmnop")))
 ' > "$stage/extension-id"
-python3 - "$prefix" "$stage" <<'PY'
+    python3 - "$prefix" "$stage" "$1" "$2" <<'PY'
 import json
 import sys
 from pathlib import Path
 
-prefix, stage = map(Path, sys.argv[1:])
+prefix, stage = map(Path, sys.argv[1:3])
+name, host = sys.argv[3:]
 extension = (stage / "extension-id").read_text().strip()
-manifest = json.loads((stage / "pack/extension/manifest.json").read_text())
+manifest = json.loads((stage / f"{name}-pack/extension/manifest.json").read_text())
 (stage / "external.json").write_text(json.dumps({
-    "external_crx": str(prefix / "chrome-integration/extension.crx"),
+    "external_crx": str(prefix / f"chrome-integration/{name}.crx"),
     "external_version": manifest["version"],
 }))
-(stage / "com.avenlurio.browser.json").write_text(json.dumps({
-    "name": "com.avenlurio.browser",
+(stage / f"{host}.json").write_text(json.dumps({
+    "name": host,
     "description": "Avenlurio session connector",
     "path": str(prefix / "chrome-integration/native-host"),
     "type": "stdio",
     "allowed_origins": [f"chrome-extension://{extension}/"],
 }))
 PY
-install -d -m 0755 "$prefix/chrome-integration" "$prefix/chrome-external" "$prefix/chrome-native" "$prefix/chrome-policies"
-install -m 0644 "$pack/extension.crx" "$prefix/chrome-integration/extension.crx"
-install -m 0644 "$stage/external.json" "$prefix/chrome-external/$(cat "$stage/extension-id").json"
-install -m 0644 "$stage/com.avenlurio.browser.json" "$prefix/chrome-native/"
+    install -m 0644 "$pack/extension.crx" "$prefix/chrome-integration/$1.crx"
+    install -m 0644 "$stage/external.json" "$prefix/chrome-external/$(cat "$stage/extension-id").json"
+    install -m 0644 "$stage/$2.json" "$prefix/chrome-native/"
+}
+
+pack_extension extension com.avenlurio.browser
+pack_extension reader com.avenlurio.reader
 install -m 0644 policies/ave.json chrome-policies/ave-chrome.json "$prefix/chrome-policies/"
 chmod 0755 "$stage/native-host"
 mv "$stage/native-host" "$prefix/chrome-integration/native-host"
