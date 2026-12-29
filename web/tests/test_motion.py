@@ -2,7 +2,7 @@ import asyncio
 import struct
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from aiohttp import WSMsgType
 
@@ -27,6 +27,18 @@ class Socket:
 
 
 class VideoTests(unittest.IsolatedAsyncioTestCase):
+    @patch.object(motion, "ENHANCED", True)
+    def test_japan_video_preserves_detail_with_bounded_h264_frames(self):
+        self.assertEqual(motion.size_for(854, 480), (854, 480))
+        for src in [(1320, 697), (500, 1420), (1280, 720), (4096, 220)]:
+            w, h = motion.size_for(*src)
+            self.assertEqual((w | h) % 2, 0)
+            self.assertLessEqual(((w + 15) // 16) * ((h + 15) // 16), 1620)
+            self.assertLessEqual(max(w, h), 960)
+            target = min(854 * 480, src[0] * src[1] * min(1, 960 / max(src)) ** 2)
+            self.assertGreater(w * h, 0.90 * target)
+
+    @patch.object(motion, "ENHANCED", False)
     def test_even_size_and_pointer_edges(self):
         for src in [(717, 321), (854, 480), (500, 795)]:
             dst = motion.size_for(*src)

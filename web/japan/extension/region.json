@@ -1,0 +1,56 @@
+[
+  {
+    "id": 1,
+    "priority": 2,
+    "action": {"type": "allow"},
+    "condition": {
+      "requestDomains": ["youtube.com", "google.com", "google.co.jp"],
+      "regexFilter": "[?&]gl(=|&|$)",
+      "requestMethods": ["get"],
+      "resourceTypes": ["main_frame"]
+    }
+  },
+  {
+    "id": 2,
+    "priority": 1,
+    "action": {"type": "redirect", "redirect": {"transform": {"queryTransform": {"addOrReplaceParams": [{"key": "gl", "value": "JP"}]}}}},
+    "condition": {
+      "regexFilter": "^https://((www|m)\\.)?youtube\\.com/([?#]|$|@|(feed|watch|playlist|results|shorts)([/?#]|$))",
+      "requestMethods": ["get"],
+      "resourceTypes": ["main_frame"]
+    }
+  },
+  {
+    "id": 3,
+    "priority": 1,
+    "action": {"type": "redirect", "redirect": {"transform": {"queryTransform": {"addOrReplaceParams": [{"key": "gl", "value": "jp"}]}}}},
+    "condition": {
+      "regexFilter": "^https://(www\\.)?google\\.(com|co\\.jp)/(search|webhp)?([?#]|$)",
+      "requestMethods": ["get"],
+      "resourceTypes": ["main_frame"]
+    }
+  },
+  {
+    "id": 4,
+    "priority": 1,
+    "action": {"type": "redirect", "redirect": {"transform": {"queryTransform": {"addOrReplaceParams": [{"key": "gl", "value": "JP"}]}}}},
+    "condition": {
+      "regexFilter": "^https://((www|m)\\.)?youtube\\.com/(channel|user|c|live|clip|hashtag|gaming|trending|podcasts)([/?#]|$)",
+      "requestMethods": ["get"],
+      "resourceTypes": ["main_frame"]
+    }
+  },
+  {
+    "id": 5,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {"url": "https://www.google.com/maps/@?api=1&map_action=map&center=35.6812%2C139.7671&zoom=12"}
+    },
+    "condition": {
+      "regexFilter": "^https://(maps\\.google\\.com/|(www\\.)?google\\.(com|co\\.jp)/maps/?)$",
+      "requestMethods": ["get"],
+      "resourceTypes": ["main_frame"]
+    }
+  }
+]

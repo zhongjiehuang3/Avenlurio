@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Avenlurio Japan",
+  "description": "Use Japan for YouTube and Google Search by default. Open blank Google Maps pages over Tokyo.",
+  "version": "1.1",
+  "permissions": ["declarativeNetRequestWithHostAccess"],
+  "host_permissions": [
+    "https://www.youtube.com/*", "https://m.youtube.com/*", "https://youtube.com/*",
+    "https://www.google.com/*", "https://google.com/*",
+    "https://maps.google.com/*", "https://www.google.co.jp/*", "https://google.co.jp/*"
+  ],
+  "declarative_net_request": {
+    "rule_resources": [{"id": "region", "enabled": true, "path": "region.json"}]
+  }
+}

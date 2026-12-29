@@ -1,0 +1,12 @@
+[Unit]
+Description=Renew only the Avenlurio public IP certificate
+Wants=network-online.target
+After=network-online.target nginx.service
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=400
+PrivateTmp=yes
+ProtectHome=yes
+ExecStart=/opt/avenlurio-ip-certbot/bin/certbot renew --quiet --non-interactive --no-random-sleep-on-renew --cert-name ave-ip --config-dir /etc/avenlurio-ip-certbot --work-dir /var/lib/avenlurio-ip-certbot --logs-dir /var/log/avenlurio-ip-certbot --deploy-hook /usr/local/sbin/avenlurio-ip-reload
+ExecStartPost=/usr/local/sbin/avenlurio-ip-reload

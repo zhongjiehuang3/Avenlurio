@@ -1,8 +1,9 @@
+import { StreamRoutes } from "./routes.js";
 import { t, fileSize, browserLanguage, initialiseLanguage, changeLanguage, serverMessage } from "./language.js";
 import { RemoteAudio } from "./audio.js";
 import { RemoteMicrophone } from "./microphone.js";
 import { createReader } from "./reader.js";
-import { normalPixels, reducedPixels, watchDisplay, watchVideo } from "./stream.js";
+import { displayProfile, reducedPixels, watchDisplay, watchVideo } from "./stream.js";
 
 initialiseLanguage();
 
@@ -31,7 +32,7 @@ const toolbarActions = byId("toolbar-actions");
 const compactViewport = matchMedia("(max-width: 600px), (max-width: 1020px) and (pointer: coarse)");
 const audioElement = byId("remote-audio");
 const viewerModule = byId("viewer-module")?.getAttribute("href") || "/novnc/core/rfb.js";
-const serverIds = { de: 1, uk: 2 };
+const serverIds = { de: 1, uk: 2, jp: 4 };
 const availabilityUrl = "/api/server-availability";
 const availabilityInterval = 5000;
 const availabilityLabels = {
@@ -42,19 +43,11 @@ const availabilityLabels = {
   unknown: "Unknown status",
 };
 const reconnectDelays = [300, 750, 1600, 3000, 5000, 7500];
-const directConnectTimeout = 6500;
-const routeProbeTimeout = 4500;
-const routeProbeBytes = 80 * 1024;
-const fastDirectProbe = 850;
-const relayAdvantage = 225;
-const routeRetryDelay = 60000;
-const retryRouteAfter = new Map();
 const deviceViews = typeof BroadcastChannel === "function" ? new BroadcastChannel("ave-device-views") : null;
 let rfb;
 let videoMode = false;
 let serverId;
 let sessionNode;
-let streamRoute;
 let dataView;
 let connecting;
 let recovering;
@@ -79,7 +72,15 @@ let availabilityUpdatedAt = -Infinity;
 const composing = new Set();
 const audioRetryNotice = () => t("Audio disconnected. Reconnecting…");
 const videoRetryNotice = () => t("Video interrupted. Returning to standard mode.");
-const audio = new RemoteAudio(audioElement, () => socketUrl("audio"), (reason) => {
+const routes = new StreamRoutes({
+  selected: savedServer,
+  current: () => sessionNode,
+  fresh: () => request("/api/stream-tickets", {}, AbortSignal.timeout(3500)),
+  fallback: socketUrl,
+  changed: renderServer,
+});
+let displayRoute, tabAttempt;
+const audio = new RemoteAudio(audioElement, () => routes.socket("audio"), (reason) => {
   clearTimeout(audioStableTimer);
   if (reason) {
     setSound(false);
@@ -107,7 +108,7 @@ function renderMicrophone(state) {
 }
 
 renderMicrophone("off");
-const microphone = new RemoteMicrophone(() => socketUrl("microphone"), renderMicrophone, showNotice);
+const microphone = new RemoteMicrophone(() => routes.socket("microphone"), renderMicrophone, showNotice);
 const reader = createReader({
   load: signal => request("/api/session/reader", {}, signal),
   pause() {
@@ -143,56 +144,10 @@ function workspaceUrl(path) {
 }
 
 function socketUrl(action) {
-  const url = streamRoute
-    ? new URL(`${streamRoute.prefix}/${action}`, streamRoute.origin)
-    : workspaceUrl(`/api/session/${action}`);
+  // A workspace stays on the site-selected node, including after a reconnect.
+  const url = workspaceUrl(`/api/session/${action}`);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   return url;
-}
-
-async function prepareRoute(config, kind, measure, attempt) {
-  const prefix = kind === "relay" ? "/api/relay" : "/api/session";
-  const signal = AbortSignal.timeout(measure ? routeProbeTimeout : directConnectTimeout);
-  const options = { credentials: "include", redirect: "error", signal };
-  let response;
-  try {
-    response = await fetch(new URL(`${prefix}/attach`, config.origin), {
-      ...options, method: "POST", body: config.ticket,
-    });
-  } catch {
-    // The other route or the main Ave entrance can still connect.
-  }
-  if (response?.status !== 204) {
-    if (connecting === attempt) retryRouteAfter.set(kind, performance.now() + routeRetryDelay);
-    return;
-  }
-  let probeMs;
-  if (measure) {
-    probeMs = Infinity;
-    const start = performance.now();
-    try {
-      const probe = await fetch(new URL(`${prefix}/probe`, config.origin), options);
-      if (probe.ok && (await probe.arrayBuffer()).byteLength === routeProbeBytes) {
-        probeMs = performance.now() - start;
-      }
-    } catch {
-      // The attached route may still be usable when the probe times out.
-    }
-  }
-  return { origin: config.origin, kind, prefix, probeMs };
-}
-
-async function chooseStreamRoute(session, attempt) {
-  const now = performance.now();
-  const direct = session.direct && now >= (retryRouteAfter.get("direct") ?? 0);
-  const relay = session.relay && now >= (retryRouteAfter.get("relay") ?? 0);
-  const measure = Boolean(direct && relay);
-  const backup = relay ? prepareRoute(session.relay, "relay", measure, attempt) : undefined;
-  const primary = direct ? await prepareRoute(session.direct, "direct", measure, attempt) : undefined;
-  if (primary && (!measure || primary.probeMs <= fastDirectProbe)) return primary;
-  const alternate = await backup;
-  return alternate && (!primary || alternate.probeMs + relayAdvantage < primary.probeMs)
-    ? alternate : primary;
 }
 
 async function request(path, data, signal) {
@@ -227,10 +182,22 @@ function showNotice(text) {
 }
 
 function savedServer() {
-  const name = "__Host-ave-server=";
-  const cookie = document.cookie.split(";").map((value) => value.trim()).find((value) => value.startsWith(name));
-  const node = cookie?.slice(name.length);
-  return Object.hasOwn(serverIds, node) ? node : "";
+  const id = document.cookie.match(/(?:^|;\s*)__Host-zh-node=([124])(?:;|$)/)?.[1];
+  return Object.keys(serverIds).find(key => serverIds[key] === Number(id)) || "";
+}
+
+function pinServer(node) {
+  if (node && !Object.hasOwn(serverIds, node)) return false;
+  document.cookie = "__Host-zh-node=" + (serverIds[node] || "") +
+    "; Path=/; Secure; SameSite=Lax; Max-Age=" + (node ? 31536000 : 0);
+  return savedServer() === node;
+}
+
+async function localServer() {
+  const result = await fetch("/healthz", { cache: "no-store", signal: AbortSignal.timeout(6000) });
+  const node = (await result.text()).trim();
+  if (!result.ok || !Object.hasOwn(serverIds, node)) throw new Error("No active host");
+  return node;
 }
 
 function showServerAvailability(servers, fallback = "unknown") {
@@ -282,6 +249,20 @@ async function refreshServerAvailability() {
   }
 }
 
+function streamPath() {
+  const names = { display: t("Display"), audio: t("Audio"), microphone: t("Microphone"), tabs: t("Tabs") };
+  const direct = [], gateway = [];
+  for (const name of Object.keys(names)) {
+    const choice = routes.opened[name];
+    if (choice) (choice.direct ? direct : gateway).push(names[name]);
+  }
+  const city = { de: t("Frankfurt"), uk: t("London"), jp: t("Tokyo") }[sessionNode];
+  return [
+    direct.length ? t("Direct to {0}", city) + " · " + direct.join(" / ") : "",
+    gateway.length ? t("Via website") + " · " + gateway.join(" / ") : "",
+  ].filter(Boolean).join("  |  ");
+}
+
 function renderServer() {
   const badge = byId("node");
   const confirmed = connected && Number.isInteger(serverId);
@@ -291,12 +272,16 @@ function renderServer() {
   const visibleLabel = compactViewport.matches ? compactLabel : label;
   if (badge.textContent !== visibleLabel) badge.textContent = visibleLabel;
   serverSwitch?.setAttribute("aria-label", t("Switch server. {0}", label));
+  const detail = byId("stream-path");
+  const path = confirmed ? streamPath() : "";
+  if (detail) {
+    detail.hidden = !path;
+    detail.textContent = path;
+  }
   if (confirmed) {
     badge.dataset.serverId = String(serverId);
-    const route = streamRoute?.kind ?? "gateway";
-    badge.dataset.route = route;
-    badge.title = { direct: t("Direct display and audio connection"), relay: t("Display and audio are using the fallback route"),
-      gateway: t("Display and audio are using the gateway") }[route];
+    badge.dataset.route = routes.opened.display?.direct ? "direct" : "gateway";
+    badge.title = path;
   } else {
     delete badge.dataset.serverId;
     delete badge.dataset.route;
@@ -306,9 +291,9 @@ function renderServer() {
 
 function setNode(node) {
   if (node !== sessionNode) {
+    routes.reset();
     microphone.stop();
     closeData();
-    retryRouteAfter.clear();
   }
   sessionNode = node;
   serverId = serverIds[node];
@@ -337,9 +322,13 @@ function showTabCount(count = null) {
   restoreWindowButton.setAttribute("aria-label", count === null ? t("Restore window") : t("Restore window ({0} tabs)", count));
 }
 
-function connectTabCount() {
+async function connectTabCount() {
   if (!tabCount || !connected || tabCountSocket) return;
-  const socket = new WebSocket(socketUrl("tabs"), "binary");
+  const attempt = tabAttempt = {};
+  const open = await routes.socket("tabs");
+  if (!open || !connected || tabAttempt !== attempt || tabCountSocket) return;
+  const socket = open();
+  if (!socket) return;
   tabCountSocket = socket;
   socket.binaryType = "arraybuffer";
   socket.addEventListener("message", (event) => {
@@ -374,6 +363,7 @@ function connectTabCount() {
 }
 
 function disconnectTabCount() {
+  tabAttempt = undefined;
   clearTimeout(tabCountRetry);
   const socket = tabCountSocket;
   tabCountSocket = undefined;
@@ -427,40 +417,42 @@ function fallbackVideo() {
 
 function displayLost(current) {
   if (rfb !== current || !active) return;
-  if (videoMode) fallbackVideo();
-  else if (streamRoute && !connected) retryRouteAfter.set(streamRoute.kind, performance.now() + routeRetryDelay);
+  if (displayRoute?.direct && !connected) routes.failed(displayRoute);
+  else if (videoMode) fallbackVideo();
+  routes.closed(displayRoute);
+  displayRoute = undefined;
   clearTimeout(handshakeTimer);
   clearTimeout(stableTimer);
   microphone.pauseConnection();
   setConnected(false);
   rfb = undefined;
-  streamRoute = undefined;
   scheduleRecovery();
 }
 
-async function connect(session, reuseRoute) {
+async function connect(released) {
   if (!active || rfb || connecting || switching) return;
   const attempt = {};
   connecting = attempt;
   showStatus(t("Connecting to the browser…"));
   try {
-    const [{ default: RFB }, route] = await Promise.all([
-      import(viewerModule),
-      reuseRoute ?? chooseStreamRoute(session, attempt),
+    const [{ default: RFB }, link] = await Promise.all([
+      import(viewerModule), routes.route("display", videoMode ? "ave-video-v1" : "binary"), released,
     ]);
+    if (!link) return;
     if (!active || connecting !== attempt || switching || ending) return;
-    streamRoute = route;
-    const limited = !videoMode && route?.probeMs >= 1500;
-    const current = new RFB(display, socketUrl("display").href, {
-      wsProtocols: [videoMode ? "ave-video-v1" : "binary"],
+    const profile = displayProfile(sessionNode, videoMode, displayChoice);
+    const { limited } = profile;
+    displayRoute = link.choice;
+    const current = new RFB(display, link.url, {
+      wsProtocols: link.protocols,
       videoMode,
       requestOnly: limited,
-      maxRemotePixels: limited ? reducedPixels(display.clientWidth, display.clientHeight) : normalPixels,
+      maxRemotePixels: limited ? reducedPixels(display.clientWidth, display.clientHeight) : profile.pixels,
       // A desktop Chrome window stays at least 500 pixels wide after a device switch.
       minRemoteWidth: 500,
     });
     rfb = current;
-    current.qualityLevel = limited ? 0 : 1;
+    current.qualityLevel = profile.quality;
     current.compressionLevel = 2;
     current.scaleViewport = true;
     current.resizeSession = !videoMode;
@@ -469,16 +461,17 @@ async function connect(session, reuseRoute) {
       if (rfb !== current || connected) return;
       displayLost(current);
       current.disconnect();
-    }, route ? directConnectTimeout : 12000);
+    }, link.choice.direct ? 5000 : 12000);
     current.addEventListener("connect", () => {
       if (rfb !== current) return;
       clearTimeout(handshakeTimer);
+      routes.openedChannel(link.choice);
       setConnected(true);
       const label = byId("display-latency");
       stopDisplayWatch = videoMode ? watchVideo(current, label, () => {
         displayLost(current);
         current.disconnect();
-      }) : watchDisplay(current, display, label, limited);
+      }) : watchDisplay(current, display, label, limited, profile);
       showStatus("");
       if (byId("page-notice").textContent === videoRetryNotice()) showNotice("");
       if (soundWanted) audio.start();
@@ -487,7 +480,9 @@ async function connect(session, reuseRoute) {
     current.addEventListener("disconnect", () => displayLost(current));
   } catch {
     if (active && connecting === attempt) {
-      fallbackVideo();
+      if (displayRoute?.direct) routes.failed(displayRoute);
+      else fallbackVideo();
+      closeDisplay(true);
       scheduleRecovery(t("Could not connect to the browser"));
     }
   } finally {
@@ -513,12 +508,13 @@ function closeDisplay(keepMicrophone = false) {
   connecting = undefined;
   clearTimeout(handshakeTimer);
   clearTimeout(stableTimer);
+  routes.closed(displayRoute);
+  displayRoute = undefined;
   const previous = rfb;
   rfb = undefined;
   if (keepMicrophone) microphone.pauseConnection();
   else microphone.stop();
   setConnected(false);
-  streamRoute = undefined;
   previous?.disconnect();
   display.replaceChildren();
 }
@@ -527,6 +523,7 @@ function reset(message = "") {
   active = false;
   videoMode = false;
   sessionNode = undefined;
+  routes.reset();
   cancelRecovery();
   closeDisplay();
   setSound(null);
@@ -556,7 +553,8 @@ async function recover() {
     const session = await request("/api/recover", {}, attempt.signal);
     if (!active || recovering !== attempt) return;
     setNode(session.node);
-    await connect(session);
+    routes.seed(session.streams);
+    await connect();
   } catch (error) {
     if (!active || recovering !== attempt) return;
     if (error.status === 401) reset(t("Your session has ended. Enter your password again."));
@@ -567,45 +565,21 @@ async function recover() {
   }
 }
 
-async function switchServer(node) {
+function switchServer(node) {
   if (!active || switching || ending) return;
   serverDialog.close();
-  closeData();
+  const previous = savedServer();
+  if (!pinServer(node)) return showNotice(t("Allow cookies to choose a server."));
+  // Locking the current automatic choice also changes the transport.
+  // Re-selecting a relayed connection retries the direct route immediately.
+  if (node && node === previous && node === sessionNode && routes.opened.display?.direct
+      && Object.values(routes.opened).every(link => link.direct)) return;
   switching = true;
   microphone.stop();
-  serverSwitch.disabled = true;
-  logoutButton.disabled = true;
-  cancelRecovery();
-  showNotice("");
-  showStatus(node ? t("Switching to server {0}…", serverIds[node]) : t("Applying server settings…"));
-  let failure;
-  try {
-    const session = await request("/api/switch", { node: node || null }, AbortSignal.timeout(55000));
-    if (!active) return;
-    const changedNode = serverIds[session.node] !== serverId;
-    if (changedNode) {
-      videoMode = false;
-      byId("url").value = "";
-    }
-    if (changedNode || !connected) closeDisplay();
-    setNode(session.node);
-    retries = 0;
-    if (session.pageOpened === false) showNotice(t("The previous page could not be loaded."));
-  } catch (error) {
-    if (error.status === 401) reset(t("Your session has ended. Enter your password again."));
-    else {
-      failure = error.status ? error.message : t("Could not switch servers. Please try again.");
-      showNotice(failure);
-    }
-  } finally {
-    switching = false;
-    serverSwitch.disabled = false;
-    logoutButton.disabled = false;
-  }
-  if (!active) return;
-  if (connected) showStatus("");
-  else if (failure) scheduleRecovery();
-  else await recover();
+  closeDisplay();
+  const next = new URL(location.href);
+  next.searchParams.delete("node");
+  location.replace(next.href);
 }
 
 let audioStatusTimer;
@@ -634,6 +608,7 @@ serverSwitch?.addEventListener("click", () => {
   for (const button of serverDialog.querySelectorAll("[data-node]")) {
     button.setAttribute("aria-pressed", String(button.dataset.node === selected));
   }
+  showDisplayChoices();
   serverDialog.showModal();
   showAudioStatus();
   audioStatusTimer = setInterval(showAudioStatus, 500);
@@ -650,7 +625,6 @@ serverDialog?.addEventListener("click", (event) => {
 
 retryButton.addEventListener("click", () => {
   retries = 0;
-  retryRouteAfter.clear();
   recover();
 });
 document.addEventListener("visibilitychange", refreshServerAvailability);
@@ -674,7 +648,12 @@ byId("signin").addEventListener("submit", async (event) => {
   button.textContent = t("Connecting…");
   notice.textContent = "";
   try {
-    const node = loginServer?.value ?? savedServer();
+    const selected = loginServer?.value ?? savedServer();
+    if (!pinServer(selected)) {
+      notice.textContent = t("Allow cookies to choose a server.");
+      return;
+    }
+    const node = selected || await localServer();
     const login = request("/api/login", { password: input.value, node: node || null,
       language: loginLanguage?.value }, AbortSignal.timeout(55000));
     input.value = "";
@@ -832,22 +811,53 @@ restoreWindowButton?.addEventListener("click", async () => {
     showNotice(error.message);
   }
 });
-videoButton.addEventListener("click", () => {
-  if (!connected || !rfb?.videoSupported || switching || ending) return;
+let displayChoice = "auto";
+try {
+  const saved = sessionStorage.getItem("ave.jp.display");
+  if (["sharp", "smooth"].includes(saved)) displayChoice = saved;
+} catch {}
+
+function showDisplayChoices() {
+  byId("display-settings")?.remove();
+  if (sessionNode !== "jp" || videoMode || !connected) return;
+  const field = document.createElement("label");
+  field.id = "display-settings";
+  field.textContent = t("Display quality");
+  const select = document.createElement("select");
+  select.id = "display-quality";
+  for (const [key, name] of [["auto", "Adaptive"], ["sharp", "Sharp text"], ["smooth", "Smoother scrolling"]]) {
+    select.add(new Option(t(name), key));
+  }
+  select.value = displayChoice;
+  select.addEventListener("change", () => {
+    if (!connected || !rfb || switching || ending || videoMode || sessionNode !== "jp") return;
+    displayChoice = select.value;
+    try { sessionStorage.setItem("ave.jp.display", displayChoice); } catch {}
+    serverDialog.close();
+    reconnectDisplay(false);
+  });
+  field.append(select);
+  byId("display-latency").after(field);
+}
+
+function reconnectDisplay(nextVideoMode) {
   showNotice("");
   // The worker only allows one viewer. Give the old connection time to
-  // release its slot, then reuse the same authorized route and desktop.
-  const route = streamRoute;
+  // release its slot before reconnecting to the same desktop.
   const released = new Promise(resolve => {
-    const timer = setTimeout(() => resolve(route), 1200);
+    const timer = setTimeout(resolve, 1200);
     rfb.addEventListener("disconnect", () => {
       clearTimeout(timer);
-      setTimeout(() => resolve(route), 100);
+      setTimeout(resolve, 100);
     }, { once: true });
   });
-  videoMode = !videoMode;
+  videoMode = nextVideoMode;
   closeDisplay(true);
-  connect({}, released);
+  connect(released);
+}
+videoButton.addEventListener("click", () => {
+  if (!connected || !rfb?.videoSupported || switching || ending) return;
+  reconnectDisplay(!videoMode);
 });
 soundButton.addEventListener("click", () => {
   showNotice("");
@@ -1365,7 +1375,7 @@ async function showWorkspaceSummary(node) {
     status.textContent = t("Select a server to view its workspace.");
     return;
   }
-  byId("summary-title").textContent = node === "de" ? t("Frankfurt workspace") : t("London workspace");
+  byId("summary-title").textContent = node === "jp" ? t("Tokyo workspace") : node === "de" ? t("Frankfurt workspace") : t("London workspace");
   const open = byId("summary-open");
   open.href = "/?node=" + node;
   try {
@@ -1392,7 +1402,7 @@ async function showWorkspaceSummary(node) {
 
 const entry = new URLSearchParams(location.search);
 const entryNode = entry.get("node");
-const selectedNode = Object.hasOwn(serverIds, entryNode) ? entryNode : null;
+const selectedNode = savedServer() || (Object.hasOwn(serverIds, entryNode) ? entryNode : null);
 if (entry.get("view") === "summary") {
   await showWorkspaceSummary(selectedNode);
 } else {
@@ -1416,9 +1426,10 @@ if (entry.get("view") === "summary") {
   }
   refreshServerAvailability();
   try {
-    const session = await request(selectedNode ? `/api/status?node=${selectedNode}` : "/api/status");
+    const session = await request("/api/status?node=" + await localServer());
     enter(session.node);
-    if (session.active) await connect(session);
+    routes.seed(session.streams);
+    if (session.active) await connect();
     else await recover();
   } catch (error) {
     if (error.status !== 401) byId("login-notice").textContent = t("Cannot connect to the gateway. Reload and try again.");

@@ -89,11 +89,15 @@ export class RemoteAudio {
     this.watchdog = setTimeout(() => this.fail(source), stallMs);
   }
 
-  stream(source) {
+  async stream(source) {
     if (this.source !== source) return;
     try {
       const buffer = source.addSourceBuffer(format);
-      const socket = new WebSocket(this.streamUrl(), "binary");
+      const link = this.streamUrl();
+      const open = typeof link === "string" ? () => new WebSocket(link, "binary") : await link;
+      if (!open || this.source !== source) return;
+      const socket = open();
+      if (!socket) return this.fail(source);
       const pending = [];
       const playout = new Playout();
       let primed = false;

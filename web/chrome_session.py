@@ -16,6 +16,21 @@ HEADER = struct.Struct("=I")
 MESSAGE_LIMIT = 64 * 1024
 
 
+def configure_languages(prefs, language, region):
+    # Keep the UI language selected in Ave. The region is local to the worker.
+    intl = prefs.setdefault("intl", {})
+    base = language.split("-")[0]
+    default = f"{language},{base}"
+    if region == "JP":
+        regional = "zh-Hans-JP" if base == "zh" else f"{base}-JP"
+        existing = intl.get("selected_languages") or intl.get("accept_languages") or default
+        order = [regional, *existing.split(","), language, base, "ja-JP", "ja"]
+        preferred = ",".join(dict.fromkeys(item.strip() for item in order if item.strip()))
+        intl.update(accept_languages=preferred, selected_languages=preferred)
+    else:
+        intl.setdefault("accept_languages", default)
+
+
 class ChromeSession:
     def __init__(self, runtime, cache, env, options, on_event):
         self.socket = runtime / "chrome.sock"
@@ -43,9 +58,7 @@ class ChromeSession:
         fresh = not preferences.is_file()
         prefs = {} if fresh else json.loads(preferences.read_text(encoding="utf-8"))
         language = self.options.language
-        prefs.setdefault("intl", {}).setdefault(
-            "accept_languages", f"{language},{language.split('-')[0]}"
-        )
+        configure_languages(prefs, language, self.env.get("AVENLURIO_REGION"))
         prefs.setdefault("session", {})["restore_on_startup"] = 1
         prefs.get("selectfile", {}).pop("last_directory", None)
         prefs.setdefault("download", {}).update(

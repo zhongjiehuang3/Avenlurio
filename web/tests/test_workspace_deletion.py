@@ -11,7 +11,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from dbus_next import Message, Variant
 
 from file_picker import CHOOSER, ROOT
-from app import COOKIE, ORIGIN, Gateway, SessionTicket, workspace_cookie
+from app import COOKIE, HOST, ORIGIN, Gateway, SessionTicket, workspace_cookie
 from browser import Desktop, Slot, Viewer, Workspace, write_json
 from browser_options import BrowserOptions
 from history import BrowsingHistory
@@ -96,7 +96,7 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
         ticket = self.gateway.issue_ticket(
             SessionTicket(self.sid, "de", "1", device or self.device), 120
         )
-        return {"Origin": ORIGIN, "Cookie": f"{COOKIE}={ticket}"}
+        return {"Host": HOST, "Origin": ORIGIN, "Cookie": f"{COOKIE}={ticket}"}
 
     async def transfer(self, name, content):
         async with self.client.ws_connect(

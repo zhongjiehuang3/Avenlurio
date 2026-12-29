@@ -47,18 +47,54 @@ export function reducedPixels(width, height) {
   return Math.min(normalPixels, Math.max(540 * 300, 500 ** 2 / aspect, 270 ** 2 * aspect));
 }
 
-export function watchDisplay(view, display, label, limited) {
+// Keep the desktop within the motion encoder's source limit when switching modes.
+export function displayProfile(node, video, choice, probeMs) {
+  if (node === "jp" && !video) {
+    const smooth = choice === "smooth";
+    return {
+      pixels: smooth ? 960 * 540 : 1280 * 720,
+      quality: smooth ? 4 : choice === "sharp" ? 8 : 6,
+      adaptive: !smooth && choice !== "sharp",
+      limited: false,
+    };
+  }
+  const limited = !video && probeMs >= 1500;
+  return { pixels: normalPixels, quality: limited ? 0 : 1, limited };
+}
+
+export function watchDisplay(view, display, label, limited, profile) {
   if (!view.probeDisplay) return () => {};
   let slowSamples = 0;
+  let fastSamples = 0;
+  let baseline = Infinity;
+  let reduced = false;
   let ignorePending = false;
   const report = (ms) => {
     label.textContent = (ms === undefined ? t("Measuring display latency") : t("Display round trip: {0} ms", Math.round(ms))) +
-      (limited ? t(" · Low bandwidth") : "");
+      (limited ? t(" · Low bandwidth") : reduced ? t(" · Reduced image quality") : "");
     label.hidden = false;
   };
   const sample = ({ detail: ms }) => {
     if (document.hidden || ignorePending) {
       ignorePending = false;
+      return;
+    }
+    // An intercontinental RTT is not a bandwidth measurement. During sustained
+    // queuing, adjust JPEG quality without resizing or disabling server push.
+    if (profile?.adaptive !== undefined) {
+      if (profile.adaptive && Number.isFinite(ms) && ms > 0) {
+        baseline = Math.min(baseline, ms, 600);
+        slowSamples = ms >= Math.max(650, baseline + 350) ? slowSamples + 1 : 0;
+        fastSamples = ms <= Math.max(450, baseline + 200) ? fastSamples + 1 : 0;
+        if (!reduced && slowSamples >= 3) {
+          view.qualityLevel = 3;
+          reduced = true;
+        } else if (reduced && fastSamples >= 3) {
+          view.qualityLevel = profile.quality;
+          reduced = false;
+        }
+      }
+      report(ms);
       return;
     }
     slowSamples = ms >= 200 ? slowSamples + 1 : 0;
@@ -75,7 +111,7 @@ export function watchDisplay(view, display, label, limited) {
   };
   const visibility = () => {
     if (document.hidden) {
-      slowSamples = 0;
+      slowSamples = fastSamples = 0;
       ignorePending = true;
     } else probe();
   };

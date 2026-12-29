@@ -5,14 +5,13 @@ cd "$(dirname "$0")"
 case "${1:-}" in
     uk) peer=8.211.120.109; entry=2; browser_high=1000M; browser_max=1100M; browser_cpu=125% ;;
     de) peer=13.42.147.134; entry=1; browser_high=850M; browser_max=950M; browser_cpu=155% ;;
-    *) printf 'Usage: bash web/install.sh uk|de deps|viewer|app|chrome|auth|http|https|direct-http|direct-https\n' >&2; exit 2 ;;
+    *) printf 'Usage: bash web/install.sh uk|de deps|viewer|app|chrome|auth|http|https\n' >&2; exit 2 ;;
 esac
 node=$1
 
 prefix=/usr/local/lib/avenlurio-web
 config=/etc/avenlurio-web
 acme=/var/lib/avenlurio-web-acme
-direct_host="ave$entry.zhongjiehuang.com"
 
 install_group() {
     getent group "$1" >/dev/null || groupadd --system "$1"
@@ -292,11 +291,7 @@ install_vhost() {
     backup=$(mktemp /etc/portfolio-apex/.ave-backup.XXXXXXXX)
     target="/etc/portfolio-apex/avenlurio-$phase.conf"
     if [ -f "$target" ]; then cp -p "$target" "$backup"; fi
-    if [ "$phase" = direct-https ]; then
-        sed -e "/^    # PEER_RELAY$/r ingress-relay-$node.inc" -e '/^    # PEER_RELAY$/d' "ingress-$phase.conf"
-    else
-        cat "ingress-$phase.conf"
-    fi | sed -e "s/PEER_IPV4/$peer/g" -e "s/DIRECT_HOST/$direct_host/g" > "$temp"
+    sed -e "s/PEER_IPV4/$peer/g" "ingress-$phase.conf" > "$temp"
     chmod 0644 "$temp"
     mv "$temp" "$target"
     if nginx -t -c "$nginx_config" && systemctl reload "$nginx_unit"; then
@@ -344,7 +339,7 @@ case "${2:-}" in
         install -m 0644 app.py motion.py auth.py browser.py browser_options.py chrome_session.py \
             desktop.py history.py uploads.py file_picker.py openbox.xml "$prefix/"
         install -m 0644 policies/ave.json chrome-policies/ave-chrome.json "$prefix/chrome-policies/"
-        install -m 0644 static/index.html static/language.js static/ave.css static/ave.js static/stream.js static/audio.js \
+        install -m 0644 static/index.html static/language.js static/ave.css static/ave.js static/stream.js static/routes.js static/audio.js \
             static/reader.js static/microphone.js static/microphone-worklet.js "$prefix/static/"
         install -m 0640 egress.nft "$config/"
         nft -c -f "$config/egress.nft"
@@ -386,13 +381,13 @@ PY
         chmod 0640 "$temp"
         mv "$temp" "$config/auth.json"
         ;;
-    http|direct-http)
+    http)
         install -d -m 0755 "$acme/.well-known/acme-challenge"
         install_vhost "$2"
         ;;
-    https|direct-https)
+    https)
         install_vhost "$2"
         install -m 0755 certbot-deploy /etc/letsencrypt/renewal-hooks/deploy/avenlurio-web-reload
         ;;
-    *) printf 'Usage: bash web/install.sh uk|de deps|viewer|app|chrome|auth|http|https|direct-http|direct-https\n' >&2; exit 2 ;;
+    *) printf 'Usage: bash web/install.sh uk|de deps|viewer|app|chrome|auth|http|https\n' >&2; exit 2 ;;
 esac

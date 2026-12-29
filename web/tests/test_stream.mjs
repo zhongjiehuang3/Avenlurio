@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { normalPixels, reducedPixels, watchDisplay, watchVideo } from "../static/stream.js";
+import { displayProfile, normalPixels, reducedPixels, watchDisplay, watchVideo } from "../static/stream.js";
 
 test("only a visible video that stops rendering falls back", t => {
   globalThis.document = Object.assign(new EventTarget(), { hidden: false });
@@ -52,7 +52,7 @@ test("limit a desktop stream without squeezing a narrow window further", () => {
   assert.equal(reducedPixels(0, 0), normalPixels);
 });
 
-function watch(t, limited = false) {
+function watch(t, limited = false, profile) {
   const view = new EventTarget();
   const label = {};
   const display = { clientWidth: 1080, clientHeight: 608 };
@@ -60,14 +60,14 @@ function watch(t, limited = false) {
   const changes = [];
   view.probeDisplay = () => {};
   view.limitDisplay = pixels => changes.push(pixels);
-  const stop = watchDisplay(view, display, label, limited);
+  const stop = watchDisplay(view, display, label, limited, profile);
   t.after(() => {
     stop();
     delete globalThis.document;
   });
   const sample = ms =>
     view.dispatchEvent(Object.assign(new Event("displaylatency"), { detail: ms }));
-  return { sample, changes, label, stop };
+  return { sample, changes, label, stop, view };
 }
 
 test("one latency spike does not resize, sustained delay does so only once", t => {
@@ -100,4 +100,33 @@ test("a slow route starts in request mode without a second resize", t => {
   [287, 302, 1924].forEach(sample);
   assert.deepEqual(changes, []);
   assert.match(label.textContent, /Low bandwidth/);
+});
+
+test("Japan keeps readable text and server push on a steady 273 ms path", t => {
+  const profile = displayProfile("jp", false, "auto", 1600);
+  assert.equal(profile.pixels, 1280 * 720);
+  assert.equal(profile.limited, false);
+  const { sample, changes, label, view } = watch(t, false, profile);
+  view.qualityLevel = profile.quality;
+  [273, 273, 258, 1500, 310, 273].forEach(sample);
+  assert.equal(view.qualityLevel, 6);
+  assert.doesNotMatch(label.textContent, /Low bandwidth/);
+  [780, 900, 880].forEach(sample);
+  assert.equal(view.qualityLevel, 3);
+  [273, 280, 300].forEach(sample);
+  assert.equal(view.qualityLevel, 6);
+  assert.deepEqual(changes, []);
+});
+
+test("Japan manual quality choices remain fixed and other routes preserve their policy", t => {
+  const sharp = displayProfile("jp", false, "sharp");
+  const { sample, changes, view } = watch(t, false, sharp);
+  view.qualityLevel = sharp.quality;
+  [221, 1202, 1220, 1500, 300].forEach(sample);
+  assert.equal(view.qualityLevel, 8);
+  assert.deepEqual(changes, []);
+  assert.equal(displayProfile("jp", false, "smooth").pixels, 960 * 540);
+  assert.equal(displayProfile("jp", true, "sharp").pixels, normalPixels);
+  assert.equal(displayProfile("uk", false, "auto", 1800).limited, true);
+  assert.equal(displayProfile("de", false, "auto", 240).pixels, normalPixels);
 });

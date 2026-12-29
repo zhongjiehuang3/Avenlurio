@@ -20,6 +20,7 @@
         <option value="">Automatic</option>
         <option value="de">Server 1 (checking)</option>
         <option value="uk">Server 2 (checking)</option>
+        <option value="jp">Server 4 (checking)</option>
       </select>
       <p id="login-server-hint">Each server has its own workspace. Only one device can control it at a time.</p>
       <label for="login-language" hidden>Interface and browser language</label>
@@ -117,18 +118,22 @@
   <dialog id="server-dialog" aria-labelledby="server-title" aria-describedby="server-hint">
     <h2 id="server-title">Switch server</h2>
     <p id="display-latency" hidden></p>
+    <p id="stream-path" hidden></p>
     <div id="mic-status" hidden>
       <p id="mic-timing"></p>
       <p id="mic-backlog"></p>
     </div>
     <p id="audio-status" hidden></p>
-    <p id="server-hint">Each server has a separate shared workspace. If the selected server has no workspace yet, Ave will try to open your current page.</p>
+    <p id="server-hint">Each server keeps its own workspace. Switching servers may require signing in again.</p>
     <div class="server-options">
       <button type="button" data-node="de" aria-pressed="false">
         Server 1 <span class="server-availability" data-state="checking">Checking</span>
       </button>
       <button type="button" data-node="uk" aria-pressed="false">
         Server 2 <span class="server-availability" data-state="checking">Checking</span>
+      </button>
+      <button type="button" data-node="jp" aria-pressed="false">
+        Server 4 <span class="server-availability" data-state="checking">Checking</span>
       </button>
       <button type="button" data-node="" aria-pressed="false">Automatic</button>
     </div>

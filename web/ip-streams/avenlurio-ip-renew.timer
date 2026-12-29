@@ -1,0 +1,8 @@
+[Unit]
+Description=Check the short-lived Avenlurio IP certificate every six hours
+[Timer]
+OnCalendar=*-*-* 00,06,12,18:12:00 UTC
+RandomizedDelaySec=1200
+Persistent=true
+[Install]
+WantedBy=timers.target

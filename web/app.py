@@ -36,28 +36,15 @@ from browser_options import (
 
 HOST = "avenlurio.zhongjiehuang.com"
 ORIGIN = f"https://{HOST}"
-NODES = {"uk": "13.42.147.134", "de": "8.211.120.109"}
-SERVER_IDS = {"de": 1, "uk": 2}
-DIRECT_HOSTS = {node: f"ave{number}.zhongjiehuang.com" for node, number in SERVER_IDS.items()}
-DIRECT_SOURCES = " ".join(
-    f"{scheme}://{host}" for host in DIRECT_HOSTS.values() for scheme in ("https", "wss")
-)
+NODES = {"uk": "13.42.147.134", "de": "8.211.120.109", "jp": "85.92.155.89"}
+SERVER_IDS = {"de": 1, "uk": 2, "jp": 4}
+IP_SOURCES = " ".join(f"wss://{address}" for address in NODES.values())
+GRANT_TTL = 60
+GRANT_LIMIT = 512
 SLOTS = ("1",)
 ROOT = Path(__file__).resolve().parent
 STATE = Path("/var/lib/avenlurio-web")
 COOKIE = "__Host-ave"
-DIRECT_COOKIE = "__Host-ave-direct"
-DIRECT_ATTACH = "/api/session/attach"
-DIRECT_PROBE = "/api/session/probe"
-DIRECT_TRANSFER = "direct-transfer"
-DIRECT_SESSION = "direct-session"
-RELAY_COOKIE = "__Host-ave-uk-relay"
-RELAY_ATTACH = "/api/relay/attach"
-RELAY_PROBE = "/api/relay/probe"
-RELAY_TRANSFER = "uk-relay-transfer"
-RELAY_SESSION = "uk-relay-session"
-STREAM_PROBE_DATA = secrets.token_bytes(80 * 1024)
-TRANSFER_LIFETIME = 60
 PREFERENCE_COOKIE = "__Host-ave-server"
 LANGUAGE_COOKIE = "__Host-ave-language"
 PREFERENCE_AGE = 400 * 24 * 60 * 60
@@ -69,7 +56,7 @@ ID = re.compile(r"[0-9a-f]{32}")
 VIEWER_ASSET = re.compile(r"/static/rfb\.[0-9a-f]{20}\.js")
 VIEWER_SOURCE = "/novnc/core/rfb.js"
 SESSION = re.compile(
-    r"([0-9a-f]{32})\.(uk|de)\.([0-9])\.([0-9]{1,12})(?:\.chrome(?:\.([0-9a-f]{32}))?)?\.([0-9a-f]{64})",
+    r"([0-9a-f]{32})\.(uk|de|jp)\.([0-9])\.([0-9]{1,12})(?:\.chrome(?:\.([0-9a-f]{32}))?)?\.([0-9a-f]{64})",
 )
 STREAMS = {"display", "audio", "tabs", "microphone"}
 ROUTES = {
@@ -172,7 +159,7 @@ async def secure_response(request, response):
             "Cache-Control": "no-store",
             "Content-Security-Policy": (
                 "default-src 'none'; script-src 'self'; style-src 'self'; "
-                f"connect-src 'self' wss://{HOST} {DIRECT_SOURCES}; img-src 'self' data:; media-src blob:; "
+                f"connect-src 'self' wss://{HOST} {IP_SOURCES}; img-src 'self' data:; media-src blob:; "
                 "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
             ),
             "X-Content-Type-Options": "nosniff",
@@ -183,14 +170,6 @@ async def secure_response(request, response):
     if VIEWER_ASSET.fullmatch(request.path) and response.status in (200, 206, 304):
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         response.headers["Vary"] = "Accept-Encoding"
-    if (
-        request.path in (DIRECT_ATTACH, DIRECT_PROBE, RELAY_ATTACH, RELAY_PROBE)
-        and request.host in DIRECT_HOSTS.values()
-        and request.headers.get("Origin") == ORIGIN
-    ):
-        response.headers["Access-Control-Allow-Origin"] = ORIGIN
-        response.headers["Access-Control-Allow-Credentials"] = "true"
-        response.headers["Vary"] = "Origin"
 
 
 async def relay(request, client, url, headers, *, video=False, remote=False):
@@ -275,6 +254,8 @@ class Gateway:
         self.logouts = DeviceLogouts(state / "device-logouts.sqlite3")
         self.logout_sync = asyncio.Lock()
         self.device_streams = {}
+        # Single-use capabilities stay in this node's memory, never in a URL or a cookie.
+        self.stream_grants = {}
 
     async def clients(self, _app):
         timeout = ClientTimeout(total=None, sock_connect=3, sock_read=75)
@@ -284,6 +265,12 @@ class Gateway:
             auto_decompress=False,
             cookie_jar=None,
         )
+        # Read-only public snapshots. Never relay workspace cookies or device credentials.
+        self.status_clients = {
+            node: ClientSession(connector=TCPConnector(resolver=PeerAddress(ip)),
+                                timeout=AVAILABILITY_TIMEOUT)
+            for node, ip in NODES.items() if node != self.node
+        }
         self.workers = {
             slot: ClientSession(
                 connector=UnixConnector(path=f"/run/avenlurio-browser-{slot}/worker.sock"),
@@ -298,6 +285,7 @@ class Gateway:
         finally:
             sync.cancel()
             await asyncio.gather(sync, return_exceptions=True)
+            await asyncio.gather(*(client.close() for client in self.status_clients.values()))
             await self.peer_client.close()
             await asyncio.gather(*(client.close() for client in self.workers.values()))
 
@@ -334,7 +322,9 @@ class Gateway:
         return None
 
     def session(self, request):
-        node = validate_server(request.query.get("node"))
+        node = validate_server(request.query.get("node")) or self.node
+        if node != self.node:
+            raise web.HTTPUnauthorized()
         session = self.saved_session(request, node)
         if session:
             return session
@@ -351,22 +341,14 @@ class Gateway:
         language=DEFAULT_LANGUAGE,
         active=None,
         device=None,
+        direct=False,
     ):
         self.check_device(device)
         session = SessionTicket(sid, node, slot, device or secrets.token_hex(16))
         value = self.issue_ticket(session, LIFETIME)
-        data = {
-            "node": node,
-            "direct": {
-                "origin": f"https://{DIRECT_HOSTS[node]}",
-                "ticket": self.issue_ticket(session, TRANSFER_LIFETIME, DIRECT_TRANSFER),
-            },
-        }
-        if node == "uk":
-            data["relay"] = {
-                "origin": f"https://{DIRECT_HOSTS['de']}",
-                "ticket": self.issue_ticket(session, TRANSFER_LIFETIME, RELAY_TRANSFER),
-            }
+        data = {"node": node}
+        if direct and session.node == self.node:
+            data["streams"] = self.issue_stream_grants(session)
         if page_opened is not None:
             data["pageOpened"] = page_opened
         if active is not None:
@@ -419,14 +401,29 @@ class Gateway:
         )
 
     async def read_availability(self, client, url, headers=None):
-        try:
-            async with client.get(url, headers=headers, timeout=AVAILABILITY_TIMEOUT) as response:
-                if response.status == 200:
-                    data = await response.json()
-                    if isinstance(data, dict) and data.get("state") in ("idle", "busy"):
-                        return data["state"]
-        except (ValueError, *TRANSPORT_ERRORS):
-            pass
+        # Only the Japan gateway's public peer status GETs cross continents.
+        # Keep the local worker deadline and explicit unavailable states intact.
+        peer = self.node == "jp" and url == f"{ORIGIN}/api/server-availability?scope=local"
+        deadline = time.monotonic() + 3.4
+        for attempt in range(2 if peer else 1):
+            timeout = AVAILABILITY_TIMEOUT
+            if peer:
+                remaining = deadline - time.monotonic()
+                if remaining < 0.25:
+                    break
+                timeout = ClientTimeout(total=min(2.5, remaining), sock_connect=1.75)
+            try:
+                async with client.get(url, headers=headers, timeout=timeout) as response:
+                    if response.status == 200:
+                        data = await response.json()
+                        if isinstance(data, dict) and data.get("state") in ("idle", "busy"):
+                            return data["state"]
+                    break
+            except ValueError:
+                break
+            except TRANSPORT_ERRORS:
+                if not peer or attempt:
+                    break
         return "unavailable"
 
     async def local_availability(self):
@@ -441,21 +438,27 @@ class Gateway:
                 return state
         return "unavailable"
 
-    async def server_availability(self, _request):
+    async def server_availability(self, request):
+        # This branch terminates a server-to-server lookup without further fan-out.
+        if request.query.get("scope") == "local":
+            return web.json_response({"state": await self.local_availability()})
         async with self.availability_lock:
             if time.monotonic() >= self.availability_expires:
-                local, peer = await asyncio.gather(
+                states = await asyncio.gather(
                     self.local_availability(),
-                    self.read_availability(
-                        self.peer_client, f"{ORIGIN}/_ave/availability", self.peer_headers
-                    ),
+                    *(self.read_availability(client, f"{ORIGIN}/api/server-availability?scope=local")
+                      for client in self.status_clients.values()),
                 )
-                self.availability_sample = {self.node: local, self.peer: peer}
+                self.availability_sample = dict(zip((self.node, *self.status_clients), states))
                 self.availability_expires = time.monotonic() + AVAILABILITY_TTL
         return web.json_response({"servers": self.availability_sample})
 
     def revoke_devices(self, devices, *, notify_peer=False):
         self.logouts.add(devices, int(time.time()) + LIFETIME, notify_peer)
+        self.stream_grants = {
+            token: grant for token, grant in self.stream_grants.items()
+            if grant[1].device not in devices
+        }
         for device in devices:
             for stream in self.device_streams.get(device, ()):
                 stream.cancel()
@@ -575,7 +578,7 @@ class Gateway:
         )
         return web.json_response({"error": f"{label} {message}"}, status=status)
 
-    async def resume_workspace(self, session, preferred, options, *, state=None, view=False):
+    async def resume_workspace(self, session, preferred, options, *, state=None, view=False, direct=False):
         sid, node, slot, device = session.sid, session.node, session.slot, session.device
         if state is None:
             state = await self.session_state(sid, node, slot, device, view=view)
@@ -591,60 +594,12 @@ class Gateway:
         if state != 200:
             return self.server_error(node, 409 if state == 409 else 503)
         return self.session_response(
-            sid, node, slot, preferred, language=options.language, device=device
+            sid, node, slot, preferred, language=options.language, device=device, direct=direct
         )
 
     def origin(self, request):
         if request.headers.get("Origin") != ORIGIN:
             raise web.HTTPForbidden()
-
-    def stream_origin(self, request, relayed):
-        if request.host != DIRECT_HOSTS[self.node]:
-            raise web.HTTPNotFound()
-        if relayed and (self.node != "uk" or request.headers.get("X-Real-IP") != NODES["de"]):
-            raise web.HTTPNotFound()
-        self.origin(request)
-
-    def stream_session(self, request, relayed):
-        self.stream_origin(request, relayed)
-        cookie = RELAY_COOKIE if relayed else DIRECT_COOKIE
-        purpose = RELAY_SESSION if relayed else DIRECT_SESSION
-        session = self.ticket(request.cookies.get(cookie, ""), purpose)
-        if not session or session.node != self.node or not session.device:
-            raise web.HTTPUnauthorized()
-        self.check_device(session.device)
-        return session
-
-    async def attach_stream(self, request):
-        relayed = request.path == RELAY_ATTACH
-        self.stream_origin(request, relayed)
-        try:
-            transfer = await request.text()
-        except (UnicodeError, LookupError):
-            raise web.HTTPBadRequest() from None
-        session = self.ticket(transfer, RELAY_TRANSFER if relayed else DIRECT_TRANSFER)
-        if not session or session.node != self.node or not session.device:
-            raise web.HTTPUnauthorized()
-        self.check_device(session.device)
-        response = web.Response(status=204)
-        cookie = RELAY_COOKIE if relayed else DIRECT_COOKIE
-        purpose = RELAY_SESSION if relayed else DIRECT_SESSION
-        response.set_cookie(
-            cookie,
-            self.issue_ticket(session, LIFETIME, purpose),
-            secure=True,
-            httponly=True,
-            samesite="Strict",
-            path="/",
-            max_age=LIFETIME,
-        )
-        return response
-
-    async def probe_stream(self, request):
-        if self.node != "uk":
-            raise web.HTTPNotFound()
-        self.stream_session(request, request.path == RELAY_PROBE)
-        return web.Response(body=STREAM_PROBE_DATA, content_type="application/octet-stream")
 
     async def login(self, request):
         self.origin(request)
@@ -659,7 +614,12 @@ class Gateway:
         password = data.get("password")
         if not isinstance(password, str) or not 1 <= len(password.encode()) <= 512:
             raise web.HTTPBadRequest()
-        preferred = validate_server(data.get("node", preferred_server(request)))
+        # The HTTPS entry selected this host by IP or an explicit site preference.
+        # Never pass sign-in or workspace traffic to a second scheduler.
+        requested = validate_server(data.get("node"))
+        if requested and requested != self.node:
+            return self.server_changed()
+        preferred = self.node
         now = time.monotonic()
         while self.failures and now - self.failures[0][1] >= 60:
             self.failures.popleft()
@@ -754,13 +714,15 @@ class Gateway:
             language=session_options(request).language,
             active=state == 200,
             device=device,
+            direct=state == 200 and request.cookies.get("__Host-zh-node") == str(SERVER_IDS[node]),
         )
 
     async def recover(self, request):
         self.origin(request)
         session = self.session(request)
         response = await self.resume_workspace(
-            session, preferred_server(request), session_options(request), view=True
+            session, preferred_server(request), session_options(request), view=True,
+            direct=request.cookies.get("__Host-zh-node") == str(SERVER_IDS[self.node]),
         )
         if response is None:
             raise web.HTTPUnauthorized()
@@ -776,7 +738,9 @@ class Gateway:
             raise web.HTTPBadRequest() from None
         if not isinstance(data, dict) or "node" not in data:
             raise web.HTTPBadRequest()
-        preferred = validate_server(data["node"])
+        preferred = validate_server(data["node"]) or self.node
+        if preferred != self.node:
+            return self.server_changed()
         options = session_options(request)
         state = await self.session_state(sid, node, slot, device)
         if state in (401, 404):
@@ -807,7 +771,9 @@ class Gateway:
 
     async def logout(self, request):
         self.origin(request)
-        node = validate_server(request.query.get("node"))
+        node = validate_server(request.query.get("node")) or self.node
+        if node != self.node:
+            raise web.HTTPUnauthorized()
         session = self.saved_session(request, node)
         if session and session.device:
             self.revoke_devices([session.device], notify_peer=True)
@@ -867,7 +833,7 @@ class Gateway:
             try:
                 video = (
                     action == "display"
-                    and request.headers.get("Sec-WebSocket-Protocol") == motion.PROTOCOL
+                    and request.headers.get("Sec-WebSocket-Protocol", "").split(",", 1)[0].strip() == motion.PROTOCOL
                 )
                 return await relay(
                     request, client, url, headers, video=video, remote=node != self.node
@@ -904,22 +870,59 @@ class Gateway:
                 response.force_close()
             return response
 
-    async def public_stream(self, request, *, relayed=False):
-        action = request.match_info["action"]
-        if action not in STREAMS:
-            raise web.HTTPNotFound()
-        session = self.stream_session(request, relayed)
-        return await self.forward(
-            request, session.sid, session.node, session.slot, action, session.device
-        )
+    def issue_stream_grants(self, session):
+        self.check_device(session.device)
+        if not session.device or session.node != self.node:
+            raise web.HTTPUnauthorized()
+        now = time.monotonic()
+        while self.stream_grants:
+            key = next(iter(self.stream_grants))
+            if (self.stream_grants[key][0] > now
+                    and len(self.stream_grants) + len(STREAMS) <= GRANT_LIMIT):
+                break
+            del self.stream_grants[key]
+        tickets = {}
+        for action in STREAMS:
+            token = secrets.token_urlsafe(32)
+            self.stream_grants[token] = (now + GRANT_TTL, session, action)
+            tickets[action] = token
+        return {"node": self.node, "tickets": tickets}
 
-    async def relay_stream(self, request):
-        return await self.public_stream(request, relayed=True)
+    async def stream_tickets(self, request):
+        if request.host != HOST:
+            raise web.HTTPNotFound()
+        self.origin(request)
+        session = self.session(request)
+        if request.cookies.get("__Host-zh-node") != str(SERVER_IDS[self.node]):
+            return self.server_changed()
+        return web.json_response(self.issue_stream_grants(session))
+
+    async def ip_stream(self, request):
+        action = request.match_info["action"]
+        if (request.host != NODES[self.node] or request.query_string or action not in STREAMS
+                or request.headers.get("Upgrade", "").lower() != "websocket"):
+            raise web.HTTPNotFound()
+        self.origin(request)
+        values = request.headers.getall("Sec-WebSocket-Protocol", [])
+        options = [p.strip() for p in values[0].split(",")] if len(values) == 1 else []
+        allowed = ("binary", motion.PROTOCOL) if action == "display" else ("binary",)
+        if (len(options) != 2 or options[0] not in allowed
+                or not re.fullmatch(r"ave-ticket[.][A-Za-z0-9_-]{43}", options[1])):
+            raise web.HTTPUnauthorized()
+        token = options[1].split(".", 1)[1]
+        grant = self.stream_grants.pop(token, None)
+        if not grant or grant[0] <= time.monotonic() or grant[2] != action:
+            raise web.HTTPUnauthorized()
+        session = grant[1]
+        if session.node != self.node or not session.device:
+            raise web.HTTPUnauthorized()
+        self.check_device(session.device)
+        return await self.forward(request, session.sid, self.node, session.slot, action, session.device)
 
     async def public(self, request):
         action = request.match_info["action"]
-        if request.host in DIRECT_HOSTS.values():
-            return await self.public_stream(request)
+        if action in STREAMS and request.host != HOST:
+            raise web.HTTPNotFound()
         if action in {
             "start",
             "start-chrome",
@@ -1032,13 +1035,10 @@ class Gateway:
         app.router.add_post("/api/clear-workspace", self.clear_workspace)
         app.router.add_get("/api/status", self.status)
         app.router.add_post("/api/recover", self.recover)
+        app.router.add_post("/api/stream-tickets", self.stream_tickets)
+        app.router.add_get("/ave-stream/{action}", self.ip_stream, allow_head=False)
         app.router.add_post("/api/switch", self.switch)
-        app.router.add_post(DIRECT_ATTACH, self.attach_stream)
-        app.router.add_get(DIRECT_PROBE, self.probe_stream)
         app.router.add_route("*", "/api/session/{action}", self.public)
-        app.router.add_post(RELAY_ATTACH, self.attach_stream)
-        app.router.add_get(RELAY_PROBE, self.probe_stream)
-        app.router.add_get("/api/relay/{action}", self.relay_stream)
         app.router.add_post(
             "/_ave/{mode:start|choose|start-chrome|choose-chrome|open-chrome}/{sid}",
             self.internal_start,

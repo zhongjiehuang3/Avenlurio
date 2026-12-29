@@ -150,9 +150,14 @@ export class RemoteMicrophone {
     }
   }
 
-  connect(session) {
+  async connect(session) {
     if (this.session !== session || session.paused || session.socket) return;
-    const socket = session.socket = new WebSocket(this.streamUrl(), "binary");
+    const attempt = session.attempt = {};
+    const link = this.streamUrl();
+    const open = typeof link === "string" ? () => new WebSocket(link, "binary") : await link;
+    if (!open || this.session !== session || session.paused || session.attempt !== attempt) return;
+    const socket = session.socket = open();
+    if (!socket) return;
     socket.binaryType = "arraybuffer";
     const dropped = () => {
       if (this.session !== session || session.socket !== socket) return;
@@ -192,6 +197,7 @@ export class RemoteMicrophone {
   }
 
   closeConnection(session) {
+    session.attempt = undefined;
     clearTimeout(session.deadline);
     clearTimeout(session.retry);
     clearInterval(session.watchdog);

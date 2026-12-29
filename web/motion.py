@@ -7,6 +7,7 @@ raw RFB to the worker, and only H.264 rectangles cross the public connection.
 import asyncio
 import contextlib
 import logging
+import os
 import struct
 import time
 
@@ -15,8 +16,10 @@ from aiohttp import WSMsgType
 PROTOCOL = "ave-video-v1"
 VERSION = b"RFB 003.008\n"
 RGB0 = struct.pack(">4B3H3B3x", 32, 24, 0, 1, 255, 255, 255, 0, 8, 16)
-FPS = 12
-WINDOW = 4
+# Only the gateway on the larger Japan host opts into this profile.
+ENHANCED = os.environ.get("AVENLURIO_VIDEO_PROFILE") == "jp"
+FPS = 20 if ENHANCED else 12
+WINDOW = 7 if ENHANCED else 4
 MAX_PIXELS = 1280 * 720
 
 
@@ -53,6 +56,15 @@ class Reader:
 def size_for(width, height):
     if min(width, height) < 16 or width * height > MAX_PIXELS or max(width, height) > 4096:
         raise StreamError("unsupported desktop size")
+    if ENHANCED:
+        # Level 3.0 allows 1620 macroblocks/frame. Keep a bounded queue even on
+        # wide or portrait desktops, and avoid rounding up chroma dimensions.
+        scale = min(1, 960 / max(width, height), (854 * 480 / (width * height)) ** 0.5)
+        while True:
+            w, h = (max(2, int(x * scale) & ~1) for x in (width, height))
+            if ((w + 15) // 16) * ((h + 15) // 16) <= 1620:
+                return w, h
+            scale *= 0.99
     scale = min(1, 512 / max(width, height), (480 * 270 / (width * height)) ** 0.5)
     return tuple(max(2, int(x * scale) & ~1) for x in (width, height))
 
@@ -153,7 +165,7 @@ async def encoder(src, dst):
         "-threads",
         "1",
         "-preset",
-        "veryfast",
+        "superfast" if ENHANCED else "veryfast",
         "-tune",
         "zerolatency",
         "-profile:v",
@@ -161,13 +173,13 @@ async def encoder(src, dst):
         "-level:v",
         "3.0",
         "-b:v",
-        "44k",
+        "1400k" if ENHANCED else "44k",
         "-maxrate",
-        "48k",
+        "1800k" if ENHANCED else "48k",
         "-bufsize",
-        "24k",
+        "320k" if ENHANCED else "24k",
         "-g",
-        "90",
+        "40" if ENHANCED else "90",
         "-x264-params",
         "repeat-headers=1:scenecut=0",
         "-map",

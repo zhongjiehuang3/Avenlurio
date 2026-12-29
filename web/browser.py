@@ -20,7 +20,7 @@ from urllib.parse import quote, urlsplit
 from aiohttp import WSMsgType, web
 
 from browser_options import BrowserOptions, start_options
-from chrome_session import ChromeSession
+from chrome_session import CHROME, ChromeSession
 from desktop import DesktopServices, stop_process, wait_for_socket
 from file_picker import FilePicker
 from history import MAX_VISIT_ID, BrowsingHistory
@@ -28,6 +28,9 @@ from uploads import Uploads
 
 
 SESSION_ID = re.compile(r"[0-9a-f]{32}")
+START_COMMANDS = (
+    "xauth", "Xtigervnc", "openbox", "dbus-daemon", "pulseaudio", "pactl", "/usr/bin/prlimit",
+)
 CLAIM_TIME = 5 * 60
 IDLE_SLEEP_AFTER = 5 * 60
 PRESSURE_SLEEP_AFTER = 90
@@ -505,6 +508,7 @@ class Slot:
         self.ipc_group = grp.getgrnam(f"ave-ipc{index}").gr_gid
         self.lock = asyncio.Lock()
         self.last_memory_recovery = float("-inf")
+        self.start_failed = False
         self.desktop = None
 
     def save(self, workspace):
@@ -551,6 +555,7 @@ class Slot:
                 )
                 await desktop.start()
             except (OSError, RuntimeError, ValueError, asyncio.TimeoutError) as error:
+                self.start_failed = True
                 logging.error("Browser did not start: %.2400s", error)
                 if desktop is not None:
                     await desktop.stop()
@@ -559,6 +564,7 @@ class Slot:
                 raise web.HTTPServiceUnavailable() from None
             desktop.idle_since = time.monotonic()
             self.desktop = desktop
+            self.start_failed = False
             return sid, fresh
 
     async def stop_desktop(self):
@@ -868,7 +874,21 @@ class Slot:
         raise web.HTTPNotFound()
 
     async def availability(self, _request):
-        state = "busy" if self.desktop and self.desktop.viewer is not None else "idle"
+        desktop = self.desktop
+        if self.lock.locked() or (desktop and desktop.viewer is not None):
+            state = "busy"
+        elif desktop:
+            state = "idle" if not desktop.stopping and desktop.healthy() else "unavailable"
+        elif (
+            self.start_failed
+            or not os.access(CHROME, os.X_OK)
+            or not all(shutil.which(cmd) for cmd in START_COMMANDS)
+        ):
+            # A failed launch frees the slot, but only a successful retry proves it works.
+            # Manual sign-in is never blocked by this advisory state.
+            state = "unavailable"
+        else:
+            state = "idle"
         return web.json_response({"state": state})
 
     def summary_state(self):
