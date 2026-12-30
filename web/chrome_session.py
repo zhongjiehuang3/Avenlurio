@@ -22,7 +22,10 @@ def configure_languages(prefs, language, region):
     base = language.split("-")[0]
     default = f"{language},{base}"
     if region == "JP":
-        regional = "zh-Hans-JP" if base == "zh" else f"{base}-JP"
+        if base == "zh":
+            regional = "zh-Hans-JP"
+        else:
+            regional = f"{base}-JP"
         existing = intl.get("selected_languages") or intl.get("accept_languages") or default
         order = [regional, *existing.split(","), language, base, "ja-JP", "ja"]
         preferred = ",".join(dict.fromkeys(item.strip() for item in order if item.strip()))
@@ -56,7 +59,10 @@ class ChromeSession:
         downloads.mkdir(mode=0o700, exist_ok=True)
         preferences = default / "Preferences"
         fresh = not preferences.is_file()
-        prefs = {} if fresh else json.loads(preferences.read_text(encoding="utf-8"))
+        if fresh:
+            prefs = {}
+        else:
+            prefs = json.loads(preferences.read_text(encoding="utf-8"))
         language = self.options.language
         configure_languages(prefs, language, self.env.get("AVENLURIO_REGION"))
         prefs.setdefault("session", {})["restore_on_startup"] = 1
@@ -89,7 +95,10 @@ class ChromeSession:
         self.process = await asyncio.create_subprocess_exec(
             # Only the upload worker needs to write large files. Chrome can read
             # the saved attachments while retaining its original 64 MiB write ceiling.
-            "/usr/bin/prlimit", "--fsize=67108864:67108864", "--", str(CHROME),
+            "/usr/bin/prlimit",
+            "--fsize=67108864:67108864",
+            "--",
+            str(CHROME),
             f"--user-data-dir={profile}",
             *args,
             env={
@@ -158,7 +167,10 @@ class ChromeSession:
                 await writer.wait_closed()
 
     async def command(self, action, **data):
-        writer = self.reader_connection if action == "reader" else self.connection
+        if action == "reader":
+            writer = self.reader_connection
+        else:
+            writer = self.connection
         if writer is None:
             return None
         self.serial += 1

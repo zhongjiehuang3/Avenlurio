@@ -1,4 +1,5 @@
 """Every browser channel must follow the workspace picked at the website ingress."""
+
 import json
 import tempfile
 import unittest
@@ -17,10 +18,15 @@ class SingleOriginTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(node=node), tempfile.TemporaryDirectory() as state:
                 gateway = Gateway(
                     node,
-                    {"session_key": "1"*64, "salt": "2"*32, "digest": "3"*64, "peer_token": "4"*64},
+                    {
+                        "session_key": "1" * 64,
+                        "salt": "2" * 32,
+                        "digest": "3" * 64,
+                        "peer_token": "4" * 64,
+                    },
                     state=Path(state),
                 )
-                sid, device = "a"*32, "b"*32
+                sid, device = "a" * 32, "b" * 32
                 session = gateway.session_response(sid, node, "1", None, device=device)
                 self.assertEqual(json.loads(session.body), {"node": node})
                 cookie = session.cookies[COOKIE]
@@ -36,16 +42,25 @@ class SingleOriginTests(unittest.IsolatedAsyncioTestCase):
                         url = f"/api/session/{action}?node={node}"
                         response = await client.get(url, headers=headers)
                         self.assertEqual(response.status, 204)
-                        self.assertEqual(gateway.forward.await_args.args[1:], (sid, node, "1", action, device))
-                        self.assertIn(f"connect-src 'self' wss://{HOST} {IP_SOURCES};", response.headers["Content-Security-Policy"])
+                        self.assertEqual(
+                            gateway.forward.await_args.args[1:], (sid, node, "1", action, device)
+                        )
+                        self.assertIn(
+                            f"connect-src 'self' wss://{HOST} {IP_SOURCES};",
+                            response.headers["Content-Security-Policy"],
+                        )
                         self.assertNotIn("Access-Control-Allow-Origin", response.headers)
                         for change, status in (
                             ({"Host": "other.example.org"}, 404),
                             ({"Origin": "https://other.example.org"}, 403),
                             ({"Cookie": ""}, 401),
                         ):
-                            self.assertEqual((await client.get(url, headers=headers | change)).status, status)
+                            self.assertEqual(
+                                (await client.get(url, headers=headers | change)).status, status
+                            )
                         other = next(n for n in SERVER_IDS if n != node)
-                        response = await client.get(f"/api/session/{action}?node={other}", headers=headers)
+                        response = await client.get(
+                            f"/api/session/{action}?node={other}", headers=headers
+                        )
                         self.assertEqual(response.status, 401)
                     self.assertEqual(gateway.forward.await_count, len(STREAMS))

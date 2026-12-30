@@ -28,20 +28,26 @@ class AvailabilityTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("browser.os.access", return_value=True)
     async def test_missing_audio_command(self, _access):
-        with patch("browser.shutil.which", side_effect=lambda cmd: None if cmd == "pulseaudio" else cmd):
+        with patch(
+            "browser.shutil.which", side_effect=lambda cmd: None if cmd == "pulseaudio" else cmd
+        ):
             self.assertEqual(await self.state(), "unavailable")
 
     async def test_lock_viewer_and_dead_desktop(self):
         async with self.slot.lock:
             self.assertEqual(await self.state(), "busy")
-        desk = self.slot.desktop = SimpleNamespace(viewer=object(), stopping=False, healthy=lambda: False)
+        desk = self.slot.desktop = SimpleNamespace(
+            viewer=object(), stopping=False, healthy=lambda: False
+        )
         self.assertEqual(await self.state(), "busy")
         desk.viewer = None
         self.assertEqual(await self.state(), "unavailable")
 
     @patch("browser.shutil.which", return_value="/bin/mock")
     @patch("browser.os.access", return_value=True)
-    async def test_failed_launch_does_not_advertise_idle_until_retry_succeeds(self, _access, _which):
+    async def test_failed_launch_does_not_advertise_idle_until_retry_succeeds(
+        self, _access, _which
+    ):
         self.assertEqual(await self.state(), "idle")
         sid = "a" * 32
         with patch("browser.Desktop") as desktop:
@@ -63,6 +69,7 @@ class AvailabilityTests(unittest.IsolatedAsyncioTestCase):
 class PeerAvailabilityTests(unittest.IsolatedAsyncioTestCase):
     async def test_only_japan_retries_peer_transport_error(self):
         from app import Gateway, ORIGIN
+
         url = f"{ORIGIN}/api/server-availability?scope=local"
         client = Mock()
         context = AsyncMock()
@@ -82,6 +89,7 @@ class PeerAvailabilityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_explicit_unavailable_response_is_never_retried_or_hidden(self):
         from app import Gateway, ORIGIN
+
         client = Mock()
         context = AsyncMock()
         context.__aenter__.return_value = SimpleNamespace(

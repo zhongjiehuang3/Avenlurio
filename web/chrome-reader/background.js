@@ -62,7 +62,10 @@ function extractArticle() {
     acceptNode(node) {
       if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
       if (node.matches(excluded)) return NodeFilter.FILTER_REJECT;
-      return node.tagName === "BR" ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+      if (node.tagName === "BR") {
+        return NodeFilter.FILTER_ACCEPT;
+      }
+      return NodeFilter.FILTER_SKIP;
     },
   });
   let visited = 0, buffered = 0;

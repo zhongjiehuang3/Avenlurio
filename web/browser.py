@@ -29,7 +29,13 @@ from uploads import Uploads
 
 SESSION_ID = re.compile(r"[0-9a-f]{32}")
 START_COMMANDS = (
-    "xauth", "Xtigervnc", "openbox", "dbus-daemon", "pulseaudio", "pactl", "/usr/bin/prlimit",
+    "xauth",
+    "Xtigervnc",
+    "openbox",
+    "dbus-daemon",
+    "pulseaudio",
+    "pactl",
+    "/usr/bin/prlimit",
 )
 CLAIM_TIME = 5 * 60
 IDLE_SLEEP_AFTER = 5 * 60
@@ -73,7 +79,9 @@ def reader_snapshot(value):
         data = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
     except UnicodeEncodeError:
         return None
-    return data if len(data) <= 56 * 1024 else None
+    if len(data) <= 56 * 1024:
+        return data
+    return None
 
 
 def write_json(path, value):
@@ -343,7 +351,10 @@ class Desktop:
             return
 
     def delete_downloads(self, file_id):
-        selected = tuple(self.files) if file_id is None else (file_id,)
+        if file_id is None:
+            selected = tuple(self.files)
+        else:
+            selected = (file_id,)
         try:
             for key in selected:
                 if key in self.files:
@@ -373,13 +384,13 @@ class Desktop:
         return await self.chrome.command("navigate", url=url) is True
 
     def healthy(self):
-        return (
-            self.xvnc.returncode is None and self.chrome.healthy
-            and self.picker.bus.connected
-        )
+        return self.xvnc.returncode is None and self.chrome.healthy and self.picker.bus.connected
 
     def idle_long_enough(self, pressure):
-        timeout = IDLE_SLEEP_AFTER if pressure == MemoryPressure.NORMAL else PRESSURE_SLEEP_AFTER
+        if pressure == MemoryPressure.NORMAL:
+            timeout = IDLE_SLEEP_AFTER
+        else:
+            timeout = PRESSURE_SLEEP_AFTER
         return self.viewer is None and time.monotonic() - self.idle_since >= timeout
 
     def partial_download(self):
@@ -544,7 +555,10 @@ class Slot:
                 if not self.workspace:
                     if not fresh and not data.exists():
                         shutil.move(self.cache / sid, data)
-                    claim_by = int(time.time()) + CLAIM_TIME if fresh else None
+                    if fresh:
+                        claim_by = int(time.time()) + CLAIM_TIME
+                    else:
+                        claim_by = None
                     self.save(Workspace(sid, options, claim_by))
                 desktop = Desktop(
                     self.runtime / sid,
@@ -727,11 +741,16 @@ class Slot:
                 raise web.HTTPConflict()
             if snapshot is None:
                 return web.json_response(
-                    {"error": "No readable article found. Wait for the page to load or try another page."},
+                    {
+                        "error": "No readable article found. Wait for the page to load or try another page."
+                    },
                     status=422,
                 )
-            return web.Response(body=snapshot, content_type="application/json",
-                                headers={"Cache-Control": "no-store"})
+            return web.Response(
+                body=snapshot,
+                content_type="application/json",
+                headers={"Cache-Control": "no-store"},
+            )
         if action in {"upload", "uploads", "delete-uploads"}:
             if viewer.uploads is None or not device:
                 raise web.HTTPForbidden()
@@ -827,7 +846,10 @@ class Slot:
                         status=422,
                     )
             if action in {"history", "delete-history"}:
-                key = "before" if action == "history" else "id"
+                if action == "history":
+                    key = "before"
+                else:
+                    key = "id"
                 visit_id = data.get(key)
                 if key not in data or (
                     visit_id is not None
@@ -878,7 +900,10 @@ class Slot:
         if self.lock.locked() or (desktop and desktop.viewer is not None):
             state = "busy"
         elif desktop:
-            state = "idle" if not desktop.stopping and desktop.healthy() else "unavailable"
+            if not desktop.stopping and desktop.healthy():
+                state = "idle"
+            else:
+                state = "unavailable"
         elif (
             self.start_failed
             or not os.access(CHROME, os.X_OK)
@@ -901,7 +926,9 @@ class Slot:
             return "sleeping"
         if desktop.viewer is not None:
             return "busy"
-        return "idle" if not desktop.stopping and desktop.healthy() else "unavailable"
+        if not desktop.stopping and desktop.healthy():
+            return "idle"
+        return "unavailable"
 
     async def workspace_summary(self, sid):
         state = self.summary_state()
@@ -918,7 +945,10 @@ class Slot:
         if state != "idle" or self.desktop is not desktop or desktop.idle_since != idle_since:
             return web.json_response({"state": state if state != "idle" else "busy"})
         # Query strings and fragments can contain account or login tokens.
-        page = urlsplit(url)._replace(query="", fragment="").geturl() if url else None
+        if url:
+            page = urlsplit(url)._replace(query="", fragment="").geturl()
+        else:
+            page = None
         return web.json_response({"state": "idle", "tabs": desktop.tab_count, "page": page})
 
     async def serve(self):

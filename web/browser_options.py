@@ -25,7 +25,10 @@ class BrowserOptions:
 def language_from(data):
     if not isinstance(data, dict):
         raise web.HTTPBadRequest()
-    language = data.get("language", DEFAULT_LANGUAGE)
+    if "language" in data:
+        language = data["language"]
+    else:
+        language = DEFAULT_LANGUAGE
     if not isinstance(language, str) or language not in SUPPORTED_LANGUAGES:
         raise web.HTTPBadRequest()
     return language
@@ -39,7 +42,10 @@ async def start_options(request):
     except ValueError:
         raise web.HTTPBadRequest() from None
     language = language_from(data)
-    mobile = data.get("mobile", False)
+    if "mobile" in data:
+        mobile = data["mobile"]
+    else:
+        mobile = False
     if not isinstance(mobile, bool):
         raise web.HTTPBadRequest()
     return BrowserOptions(language, mobile)

@@ -156,7 +156,10 @@ class DesktopServices:
                 await asyncio.sleep(0.025)
             else:
                 raise RuntimeError("Could not set the session clipboard")
-            keys = ("ctrl+v", "Return") if submit else ("ctrl+v",)
+            if submit:
+                keys = ("ctrl+v", "Return")
+            else:
+                keys = ("ctrl+v",)
             await self.command("xdotool", "key", "--clearmodifiers", "--delay", "100", *keys)
 
     async def finish_voice(self, slot, ws, process, tasks=()):
@@ -296,7 +299,8 @@ class DesktopServices:
                 # Existing clients send 20 ms. New clients start that way,
                 # then switch to 10 ms on the first numbered receipt.
                 if message.type != WSMsgType.BINARY or len(message.data) not in (
-                    MICROPHONE_FRAME_SIZE, 2 * MICROPHONE_FRAME_SIZE
+                    MICROPHONE_FRAME_SIZE,
+                    2 * MICROPHONE_FRAME_SIZE,
                 ):
                     await ws.close(code=WSCloseCode.UNSUPPORTED_DATA, drain=False)
                     break

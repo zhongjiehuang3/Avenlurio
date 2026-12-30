@@ -1,4 +1,5 @@
 """One-time IP connections cannot authenticate other channels or workspaces."""
+
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,21 +8,36 @@ from unittest.mock import AsyncMock
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
-from app import (COOKIE, GRANT_LIMIT, HOST, NODES, ORIGIN, SERVER_IDS, STREAMS,
-                 Gateway, SessionTicket, secure_response)
+from app import (
+    COOKIE,
+    GRANT_LIMIT,
+    HOST,
+    NODES,
+    ORIGIN,
+    SERVER_IDS,
+    STREAMS,
+    Gateway,
+    SessionTicket,
+    secure_response,
+)
 
 
 class IPStreamTests(unittest.IsolatedAsyncioTestCase):
     async def setup_node(self, node):
         state = tempfile.TemporaryDirectory()
         self.addCleanup(state.cleanup)
-        gateway = self.g = Gateway(node, {
-            "session_key": "1"*64, "salt": "2"*32, "digest": "3"*64, "peer_token": "4"*64
-        }, state=Path(state.name))
-        self.ticket = SessionTicket("a"*32, node, "1", "b"*32)
-        session = gateway.session_response("a"*32, node, "1", None, device=self.ticket.device)
-        self.headers = {"Host": HOST, "Origin": ORIGIN,
-                        "Cookie": f"{COOKIE}={session.cookies[COOKIE].value}; __Host-zh-node={SERVER_IDS[node]}"}
+        gateway = self.g = Gateway(
+            node,
+            {"session_key": "1" * 64, "salt": "2" * 32, "digest": "3" * 64, "peer_token": "4" * 64},
+            state=Path(state.name),
+        )
+        self.ticket = SessionTicket("a" * 32, node, "1", "b" * 32)
+        session = gateway.session_response("a" * 32, node, "1", None, device=self.ticket.device)
+        self.headers = {
+            "Host": HOST,
+            "Origin": ORIGIN,
+            "Cookie": f"{COOKIE}={session.cookies[COOKIE].value}; __Host-zh-node={SERVER_IDS[node]}",
+        }
         self.url = f"/api/stream-tickets?node={node}"
         gateway.forward = AsyncMock(side_effect=lambda *args: web.Response(status=204))
         app = web.Application()
@@ -33,8 +49,12 @@ class IPStreamTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.client.close)
 
     async def use(self, action, token, proto="binary", **changes):
-        headers = {"Origin": ORIGIN, "Host": NODES[self.g.node], "Upgrade": "websocket",
-                   "Sec-WebSocket-Protocol": f"{proto}, ave-ticket.{token}"} | changes
+        headers = {
+            "Origin": ORIGIN,
+            "Host": NODES[self.g.node],
+            "Upgrade": "websocket",
+            "Sec-WebSocket-Protocol": f"{proto}, ave-ticket.{token}",
+        } | changes
         return (await self.client.get(f"/ave-stream/{action}", headers=headers)).status
 
     async def test_all_channels_across_nodes_including_video_and_replay(self):
@@ -48,8 +68,10 @@ class IPStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(set(issued["tickets"]), STREAMS)
             for action, token in issued["tickets"].items():
                 self.assertEqual(await self.use(action, token), 204)
-                self.assertEqual(self.g.forward.await_args.args[1:],
-                                 (self.ticket.sid, node, "1", action, self.ticket.device))
+                self.assertEqual(
+                    self.g.forward.await_args.args[1:],
+                    (self.ticket.sid, node, "1", action, self.ticket.device),
+                )
                 self.assertEqual(await self.use(action, token), 401)
             token = self.g.issue_stream_grants(self.ticket)["tickets"]["display"]
             self.assertEqual(await self.use("display", token, "ave-video-v1"), 204)
@@ -57,7 +79,8 @@ class IPStreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_issuance_requires_matching_pin_domain_origin_and_session(self):
         await self.setup_node("jp")
         for change, status in [
-            ({"Host": NODES["jp"]}, 404), ({"Origin": "https://example.org"}, 403),
+            ({"Host": NODES["jp"]}, 404),
+            ({"Origin": "https://example.org"}, 403),
             ({"Cookie": "__Host-zh-node=4"}, 401),
             ({"Cookie": self.headers["Cookie"].split(";")[0]}, 409),
             ({"Cookie": self.headers["Cookie"][:-1] + "1"}, 409),

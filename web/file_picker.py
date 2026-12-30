@@ -51,8 +51,11 @@ class FilePicker:
             return
         pending = self.pending
         if (
-            pending and message.interface == REQUEST and message.member == "Close"
-            and message.sender == pending.sender and message.path == pending.path
+            pending
+            and message.interface == REQUEST
+            and message.member == "Close"
+            and message.sender == pending.sender
+            and message.path == pending.path
         ):
             self.cancel()
             return Message.new_method_return(message)
@@ -60,31 +63,45 @@ class FilePicker:
             return
         if (
             message.interface == "org.freedesktop.DBus.Properties"
-            and message.member == "Get" and message.body == [CHOOSER, "version"]
+            and message.member == "Get"
+            and message.body == [CHOOSER, "version"]
         ):
             return Message.new_method_return(message, "v", [Variant("u", 3)])
         if message.interface == "org.freedesktop.DBus.Properties":
-            return Message.new_error(message, "org.freedesktop.DBus.Error.UnknownProperty", "Unsupported")
+            return Message.new_error(
+                message, "org.freedesktop.DBus.Error.UnknownProperty", "Unsupported"
+            )
         if message.interface != CHOOSER or message.signature != "ssa{sv}":
             return
         options = message.body[2]
         token = options.get("handle_token")
-        if not token or token.signature != "s" or not re.fullmatch(r"\w{1,128}", token.value, re.ASCII):
-            return Message.new_error(message, "org.freedesktop.DBus.Error.InvalidArgs", "Invalid token")
+        if (
+            not token
+            or token.signature != "s"
+            or not re.fullmatch(r"\w{1,128}", token.value, re.ASCII)
+        ):
+            return Message.new_error(
+                message, "org.freedesktop.DBus.Error.InvalidArgs", "Invalid token"
+            )
         sender = message.sender
         path = f"{ROOT}/request/{sender[1:].replace('.', '_')}/{token.value}"
         loop = asyncio.get_running_loop()
         viewer = self.viewer()
         # Never honor a caller-supplied path, directory or save destination.
         if (
-            message.member != "OpenFile" or pending or not viewer or not viewer.uploads
+            message.member != "OpenFile"
+            or pending
+            or not viewer
+            or not viewer.uploads
             or options.get("directory", Variant("b", False)).value
         ):
             loop.call_soon(self.respond, sender, path, [])
         else:
             multiple = options.get("multiple", Variant("b", False)).value is True
             key = secrets.token_hex(16)
-            self.pending = Choice(key, viewer, multiple, sender, path, loop.call_later(300, self.expire))
+            self.pending = Choice(
+                key, viewer, multiple, sender, path, loop.call_later(300, self.expire)
+            )
             self.notify()
         return Message.new_method_return(message, "o", [path])
 
@@ -95,7 +112,12 @@ class FilePicker:
 
     def select(self, viewer, key, ids):
         choice = self.pending
-        if not choice or viewer is not choice.viewer or viewer is not self.viewer() or key != choice.id:
+        if (
+            not choice
+            or viewer is not choice.viewer
+            or viewer is not self.viewer()
+            or key != choice.id
+        ):
             return False
         uris = viewer.uploads.selection(ids, choice.multiple)
         if uris is None:
@@ -127,8 +149,14 @@ class FilePicker:
     def respond(self, sender, path, uris):
         if self.bus.connected:
             # Deliver names only to the requesting Chrome connection.
-            self.bus.send(Message(
-                message_type=MessageType.SIGNAL, destination=sender, path=path,
-                interface=REQUEST, member="Response", signature="ua{sv}",
-                body=[0, {"uris": Variant("as", uris)}] if uris else [1, {}],
-            ))
+            self.bus.send(
+                Message(
+                    message_type=MessageType.SIGNAL,
+                    destination=sender,
+                    path=path,
+                    interface=REQUEST,
+                    member="Response",
+                    signature="ua{sv}",
+                    body=[0, {"uris": Variant("as", uris)}] if uris else [1, {}],
+                )
+            )

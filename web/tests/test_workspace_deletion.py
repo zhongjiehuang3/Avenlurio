@@ -116,13 +116,25 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
     def open_chooser(self, multiple=False, directory=False):
         picker = self.desktop.picker
         picker.bus = Mock(connected=True)
-        picker.handle(Message(
-            sender=":1.22", serial=42, path=ROOT, interface=CHOOSER, member="OpenFile",
-            signature="ssa{sv}", body=["", "", {
-                "handle_token": Variant("s", "test"), "multiple": Variant("b", multiple),
-                "directory": Variant("b", directory),
-            }],
-        ))
+        picker.handle(
+            Message(
+                sender=":1.22",
+                serial=42,
+                path=ROOT,
+                interface=CHOOSER,
+                member="OpenFile",
+                signature="ssa{sv}",
+                body=[
+                    "",
+                    "",
+                    {
+                        "handle_token": Variant("s", "test"),
+                        "multiple": Variant("b", multiple),
+                        "directory": Variant("b", directory),
+                    },
+                ],
+            )
+        )
         return picker
 
     async def test_reading_requires_current_viewer_and_server(self):
@@ -136,7 +148,9 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.post("/api/session/reader", {}))[0], 409)
         command.assert_not_awaited()
         data = {
-            "host": "example.org", "title": "A <b>title</b>", "truncated": False,
+            "host": "example.org",
+            "title": "A <b>title</b>",
+            "truncated": False,
             "blocks": [{"kind": "paragraph", "text": "可见文字" * 100}],
         }
         command.return_value = data
@@ -145,9 +159,13 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await response.json(), data)
             self.assertIn(response.headers["Content-Encoding"], {"gzip", "deflate"})
         command.assert_awaited_once_with("reader")
-        for invalid in (None, {**data, "html": "<img>"}, {**data, "host": "user@example.org"},
-                        {**data, "blocks": [{"kind": "script", "text": "1"}]},
-                        {**data, "blocks": [{"kind": "code", "text": "x" * 65536}]}):
+        for invalid in (
+            None,
+            {**data, "html": "<img>"},
+            {**data, "host": "user@example.org"},
+            {**data, "blocks": [{"kind": "script", "text": "1"}]},
+            {**data, "blocks": [{"kind": "code", "text": "x" * 65536}]},
+        ):
             command.return_value = invalid
             self.assertEqual((await self.post(path, {}))[0], 422)
 
@@ -181,9 +199,10 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(json.loads(await ws.receive_bytes(timeout=2))["picker"])
             result = picker.bus.send.call_args.args[0]
             self.assertEqual(result.destination, ":1.22")
-            self.assertEqual(result.body[1]["uris"].value, [
-                (files.directory / item["id"] / item["name"]).as_uri() for item in files.items()
-            ])
+            self.assertEqual(
+                result.body[1]["uris"].value,
+                [(files.directory / item["id"] / item["name"]).as_uri() for item in files.items()],
+            )
             self.assertFalse(picker.select(viewer, choice["id"], ids))
 
     async def test_chooser_cancel_directory_and_stale_files(self):
@@ -238,7 +257,9 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.transfer("文档.txt", body), b"done")
         self.assertEqual((files.directory / files.items()[0]["id"] / "文档.txt").read_bytes(), body)
         self.assertEqual(await self.transfer("文档.txt", b"second"), b"done")
-        self.assertEqual((files.directory / files.items()[1]["id"] / "文档 (1).txt").read_bytes(), b"second")
+        self.assertEqual(
+            (files.directory / files.items()[1]["id"] / "文档 (1).txt").read_bytes(), b"second"
+        )
         self.assertEqual(await self.transfer("empty", b""), b"done")
         self.assertEqual(await self.transfer("fourth", b"4"), b"done")
         self.assertEqual(await self.transfer("fifth", b"5"), b"done")
@@ -310,12 +331,14 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 204)
         self.assertIsNone(self.desktop.viewer)
         self.assertFalse((self.desktop.runtime / "Uploads").exists())
-        async with self.client.get("/api/session/uploads?node=de", headers=self.upload_headers()) as res:
+        async with self.client.get(
+            "/api/session/uploads?node=de", headers=self.upload_headers()
+        ) as res:
             self.assertNotEqual(res.status, 200)
         await self.slot.remove_workspace(self.sid, clear_history=True)
         reopened = Uploads(self.slot.state)
         self.assertEqual(reopened.items(), self.slot.uploads.items())
-        entry, = reopened.items()
+        (entry,) = reopened.items()
         self.assertEqual((reopened.directory / entry["id"] / "private.txt").read_bytes(), b"test")
         self.assertEqual(len(reopened.selection([entry["id"]], False)), 1)
 

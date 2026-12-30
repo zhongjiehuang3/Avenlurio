@@ -36,12 +36,22 @@ class RegionTests(unittest.TestCase):
         self.assertEqual(manifest["permissions"], ["declarativeNetRequestWithHostAccess"])
         self.assertNotIn("background", manifest)
         self.assertNotIn("content_scripts", manifest)
-        self.assertEqual(set(manifest["host_permissions"]), {
-            "https://" + host + "/*" for host in (
-                "youtube.com", "www.youtube.com", "m.youtube.com", "google.com",
-                "www.google.com", "google.co.jp", "www.google.co.jp", "maps.google.com",
-            )
-        })
+        self.assertEqual(
+            set(manifest["host_permissions"]),
+            {
+                "https://" + host + "/*"
+                for host in (
+                    "youtube.com",
+                    "www.youtube.com",
+                    "m.youtube.com",
+                    "google.com",
+                    "www.google.com",
+                    "google.co.jp",
+                    "www.google.co.jp",
+                    "maps.google.com",
+                )
+            },
+        )
         for rule in RULES:
             cond = rule["condition"]
             self.assertEqual(cond["resourceTypes"], ["main_frame"])
@@ -66,17 +76,31 @@ class RegionTests(unittest.TestCase):
                     return rule["action"]["type"]
             return None
 
-        for url in ("https://www.youtube.com/", "https://youtube.com/watch?v=sample&t=2",
-                    "https://www.youtube.com/feed/history", "https://m.youtube.com/shorts/video",
-                    "https://www.youtube.com/@channel", "https://www.youtube.com/channel/abc",
-                    "https://maps.google.com/", "https://www.google.com/maps/",
-                    "https://www.google.com/", "https://google.co.jp/search?q=test"):
+        for url in (
+            "https://www.youtube.com/",
+            "https://youtube.com/watch?v=sample&t=2",
+            "https://www.youtube.com/feed/history",
+            "https://m.youtube.com/shorts/video",
+            "https://www.youtube.com/@channel",
+            "https://www.youtube.com/channel/abc",
+            "https://maps.google.com/",
+            "https://www.google.com/maps/",
+            "https://www.google.com/",
+            "https://google.co.jp/search?q=test",
+        ):
             self.assertEqual(decision(url), "redirect", url)
         for url in ("https://www.youtube.com/?gl=KR", "https://www.google.com/search?q=cat&gl=GB"):
             self.assertEqual(decision(url), "allow", url)
-        for url in ("https://chatgpt.com/", "https://accounts.google.com/",
-                    "https://www.google.com/sorry/", "https://www.youtube.com/signin",
-                    "https://www.youtube.com/youtubei/v1/player", "https://www.youtube.com/embed/x",
-                    "https://maps.google.com/?q=London", "https://www.google.com/maps/place/Osaka",
-                    "https://www.youtube.com/paid_memberships", "https://www.youtube.com.example.org/"):
+        for url in (
+            "https://chatgpt.com/",
+            "https://accounts.google.com/",
+            "https://www.google.com/sorry/",
+            "https://www.youtube.com/signin",
+            "https://www.youtube.com/youtubei/v1/player",
+            "https://www.youtube.com/embed/x",
+            "https://maps.google.com/?q=London",
+            "https://www.google.com/maps/place/Osaka",
+            "https://www.youtube.com/paid_memberships",
+            "https://www.youtube.com.example.org/",
+        ):
             self.assertIsNone(decision(url), url)

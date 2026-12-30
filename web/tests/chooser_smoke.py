@@ -66,7 +66,7 @@ async def check(directory):
             assert await ws.receive_bytes() == b"ready"
             digest = hashlib.sha256()
             for at in range(0, SIZE, CHUNK):
-                chunk = BLOCK[:SIZE - at]
+                chunk = BLOCK[: SIZE - at]
                 digest.update(chunk)
                 await ws.send_bytes(chunk)
                 assert await ws.receive_bytes() == (b"done" if at + len(chunk) == SIZE else b"next")
@@ -74,10 +74,17 @@ async def check(directory):
         desk.viewer = Viewer("reconnected", uploads=Uploads(directory))
         assert desk.viewer.uploads.used == SIZE
         chrome = await asyncio.create_subprocess_exec(
-            "/usr/bin/prlimit", "--fsize=67108864:67108864", "--",
-            os.environ.get("CHROME", "chromium"), "--no-first-run", "--no-default-browser-check",
-            "--disable-background-networking", "--disable-dev-shm-usage", "--disable-gpu",
-            f"--user-data-dir={directory / 'profile'}", str(client.make_url("/")),
+            "/usr/bin/prlimit",
+            "--fsize=67108864:67108864",
+            "--",
+            os.environ.get("CHROME", "chromium"),
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+            "--disable-dev-shm-usage",
+            "--disable-gpu",
+            f"--user-data-dir={directory / 'profile'}",
+            str(client.make_url("/")),
             start_new_session=True,
         )
         try:
@@ -89,9 +96,14 @@ async def check(directory):
                 assert await key.wait() == 0
                 prompt = json.loads(await ws.receive_bytes(timeout=5))["picker"]
                 assert prompt["multiple"] and not received.done()
-                await ws.send_bytes(json.dumps({
-                    "id": prompt["id"], "files": list(desk.viewer.uploads.files),
-                }).encode())
+                await ws.send_bytes(
+                    json.dumps(
+                        {
+                            "id": prompt["id"],
+                            "files": list(desk.viewer.uploads.files),
+                        }
+                    ).encode()
+                )
                 assert json.loads(await ws.receive_bytes(timeout=5)) == {"picker": None}
                 assert await asyncio.wait_for(received, 20) == (NAME, digest.digest())
         finally:
@@ -100,7 +112,9 @@ async def check(directory):
         assert len(desk.viewer.uploads.items()) == 1
         desk.viewer.uploads.delete(None)
         assert not Uploads(directory).items()
-        print(f"Chrome attachment verified, {SIZE} bytes and Unicode filename. Persisted across restart, deleted manually.")
+        print(
+            f"Chrome attachment verified, {SIZE} bytes and Unicode filename. Persisted across restart, deleted manually."
+        )
 
 
 if __name__ == "__main__":

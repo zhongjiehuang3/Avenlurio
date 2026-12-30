@@ -210,7 +210,10 @@ const preference = "ave.interface";
 let chineseUI = false;
 try { chineseUI = sessionStorage.getItem(preference) === "zh-CN"; } catch {}
 export function browserLanguage() {
-  return chineseUI ? "zh-CN" : "en-GB";
+  if (chineseUI) {
+    return "zh-CN";
+  }
+  return "en-GB";
 }
 export function t(message, ...args) {
   const text = chineseUI && Object.hasOwn(chinese, message) ? chinese[message] : message;
@@ -236,7 +239,10 @@ export function serverMessage(message) {
   if (typeof message !== "string" || !message) return "";
   message = legacyErrors.get(message) || message;
   const match = /^Server ([12]) (.+)$/.exec(message);
-  return match ? t("Server {0}", match[1]) + " " + t(match[2]) : t(message);
+  if (match) {
+    return t("Server {0}", match[1]) + " " + t(match[2]);
+  }
+  return t(message);
 }
 
 const staticLabels = [];

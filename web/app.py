@@ -88,7 +88,9 @@ TRANSPORT_ERRORS = (ClientError, OSError, asyncio.TimeoutError)
 
 def preferred_server(request):
     node = request.cookies.get(PREFERENCE_COOKIE)
-    return node if node in NODES else None
+    if node in NODES:
+        return node
+    return None
 
 
 def automatic_server(fallback, state=Path("/run/zh-app-balance/state.json")):
@@ -173,9 +175,15 @@ async def secure_response(request, response):
 
 
 async def relay(request, client, url, headers, *, video=False, remote=False):
-    protocol = motion.PROTOCOL if video else "binary"
+    if video:
+        protocol = motion.PROTOCOL
+    else:
+        protocol = "binary"
     # Only the node hosting the desktop may request uncompressed pixels.
-    upstream_protocol = protocol if remote else "binary"
+    if remote:
+        upstream_protocol = protocol
+    else:
+        upstream_protocol = "binary"
     try:
         upstream = await asyncio.wait_for(
             client.ws_connect(
@@ -267,9 +275,11 @@ class Gateway:
         )
         # Read-only public snapshots. Never relay workspace cookies or device credentials.
         self.status_clients = {
-            node: ClientSession(connector=TCPConnector(resolver=PeerAddress(ip)),
-                                timeout=AVAILABILITY_TIMEOUT)
-            for node, ip in NODES.items() if node != self.node
+            node: ClientSession(
+                connector=TCPConnector(resolver=PeerAddress(ip)), timeout=AVAILABILITY_TIMEOUT
+            )
+            for node, ip in NODES.items()
+            if node != self.node
         }
         self.workers = {
             slot: ClientSession(
@@ -290,7 +300,10 @@ class Gateway:
             await asyncio.gather(*(client.close() for client in self.workers.values()))
 
     def signature(self, value, purpose):
-        message = f"{purpose}:{value}" if purpose else value
+        if purpose:
+            message = f"{purpose}:{value}"
+        else:
+            message = value
         return hmac.digest(self.key, message.encode(), "sha256").hex()
 
     def issue_ticket(self, session, lifetime, purpose=None):
@@ -391,7 +404,10 @@ class Gateway:
             raise web.HTTPUnauthorized()
 
     def destination(self, sid, node, slot, action, device=None):
-        headers = {"X-Ave-Device": device} if device else {}
+        if device:
+            headers = {"X-Ave-Device": device}
+        else:
+            headers = {}
         if node == self.node:
             return self.workers[slot], self.local_url(sid, action), headers
         return (
@@ -446,8 +462,12 @@ class Gateway:
             if time.monotonic() >= self.availability_expires:
                 states = await asyncio.gather(
                     self.local_availability(),
-                    *(self.read_availability(client, f"{ORIGIN}/api/server-availability?scope=local")
-                      for client in self.status_clients.values()),
+                    *(
+                        self.read_availability(
+                            client, f"{ORIGIN}/api/server-availability?scope=local"
+                        )
+                        for client in self.status_clients.values()
+                    ),
                 )
                 self.availability_sample = dict(zip((self.node, *self.status_clients), states))
                 self.availability_expires = time.monotonic() + AVAILABILITY_TTL
@@ -456,7 +476,8 @@ class Gateway:
     def revoke_devices(self, devices, *, notify_peer=False):
         self.logouts.add(devices, int(time.time()) + LIFETIME, notify_peer)
         self.stream_grants = {
-            token: grant for token, grant in self.stream_grants.items()
+            token: grant
+            for token, grant in self.stream_grants.items()
             if grant[1].device not in devices
         }
         for device in devices:
@@ -487,7 +508,10 @@ class Gateway:
             await self.send_device_logouts()
 
     async def local_start(self, sid, options=BrowserOptions(), *, reuse=False):
-        action = "open-chrome" if reuse else "start-chrome"
+        if reuse:
+            action = "open-chrome"
+        else:
+            action = "start-chrome"
         busy = False
         async with self.allocation:
             for slot, client in self.workers.items():
@@ -496,13 +520,18 @@ class Gateway:
                         self.local_url(sid, action), json=asdict(options)
                     ) as response:
                         if response.status == 200:
-                            result = await response.json() if reuse else {}
+                            if reuse:
+                                result = await response.json()
+                            else:
+                                result = {}
                             if isinstance(result, dict):
                                 return 200, {**result, "node": self.node, "slot": slot}
                         busy |= response.status == 409
                 except (ValueError, *TRANSPORT_ERRORS):
                     continue
-        return (409, {"error": BUSY}) if busy else (503, {"error": UNAVAILABLE})
+        if busy:
+            return (409, {"error": BUSY})
+        return (503, {"error": UNAVAILABLE})
 
     async def peer_start(self, route, sid, options=BrowserOptions()):
         url = f"{ORIGIN}/_ave/{route}-chrome/{sid}"
@@ -530,7 +559,10 @@ class Gateway:
 
     async def coordinate(self, sid, options=BrowserOptions()):
         primary = automatic_server(self.next_node)
-        backup = self.peer if primary == self.node else self.node
+        if primary == self.node:
+            backup = self.peer
+        else:
+            backup = self.node
         self.next_node = backup
         busy = False
         for node in (primary, backup):
@@ -538,7 +570,9 @@ class Gateway:
             if status == 200:
                 return status, result
             busy |= status == 409
-        return (409, {"error": BUSY}) if busy else (503, {"error": UNAVAILABLE})
+        if busy:
+            return (409, {"error": BUSY})
+        return (503, {"error": UNAVAILABLE})
 
     async def create(self, preferred, page_url=None, *, options, reuse=False):
         sid = secrets.token_hex(16)
@@ -578,7 +612,9 @@ class Gateway:
         )
         return web.json_response({"error": f"{label} {message}"}, status=status)
 
-    async def resume_workspace(self, session, preferred, options, *, state=None, view=False, direct=False):
+    async def resume_workspace(
+        self, session, preferred, options, *, state=None, view=False, direct=False
+    ):
         sid, node, slot, device = session.sid, session.node, session.slot, session.device
         if state is None:
             state = await self.session_state(sid, node, slot, device, view=view)
@@ -647,7 +683,10 @@ class Gateway:
             return web.json_response({"error": "Incorrect password"}, status=401)
         options = BrowserOptions.for_client(request, language)
         current = self.saved_session(request)
-        candidates = (preferred,) if preferred else NODES
+        if preferred:
+            candidates = (preferred,)
+        else:
+            candidates = NODES
         if current and preferred is None:
             candidates = (current.node, *(node for node in NODES if node != current.node))
         for node in candidates:
@@ -721,7 +760,10 @@ class Gateway:
         self.origin(request)
         session = self.session(request)
         response = await self.resume_workspace(
-            session, preferred_server(request), session_options(request), view=True,
+            session,
+            preferred_server(request),
+            session_options(request),
+            view=True,
             direct=request.cookies.get("__Host-zh-node") == str(SERVER_IDS[self.node]),
         )
         if response is None:
@@ -754,13 +796,19 @@ class Gateway:
             response = await self.resume_workspace(target, preferred, options)
             if response is not None:
                 return response
-        page_url = await self.current_page_url(sid, node, slot, device) if state == 200 else None
+        if state == 200:
+            page_url = await self.current_page_url(sid, node, slot, device)
+        else:
+            page_url = None
         return await self.create(preferred, page_url, options=options, reuse=state in (200, 202))
 
     def forget_workspace(self, request, node):
         response = web.Response(status=204)
         current = self.saved_session(request)
-        names = [workspace_cookie(node)] if node else []
+        if node:
+            names = [workspace_cookie(node)]
+        else:
+            names = []
         if not current or node in (None, current.node):
             names.extend((COOKIE, LANGUAGE_COOKIE))
         for name in names:
@@ -833,7 +881,8 @@ class Gateway:
             try:
                 video = (
                     action == "display"
-                    and request.headers.get("Sec-WebSocket-Protocol", "").split(",", 1)[0].strip() == motion.PROTOCOL
+                    and request.headers.get("Sec-WebSocket-Protocol", "").split(",", 1)[0].strip()
+                    == motion.PROTOCOL
                 )
                 return await relay(
                     request, client, url, headers, video=video, remote=node != self.node
@@ -844,7 +893,10 @@ class Gateway:
                     self.device_streams.pop(device, None)
         if request.method == "POST":
             headers = {**headers, "Content-Type": "application/json"}
-        data = await request.read() if request.method == "POST" else None
+        if request.method == "POST":
+            data = await request.read()
+        else:
+            data = None
         try:
             upstream = await client.request(
                 request.method, url, data=data, headers=headers, allow_redirects=False
@@ -877,8 +929,10 @@ class Gateway:
         now = time.monotonic()
         while self.stream_grants:
             key = next(iter(self.stream_grants))
-            if (self.stream_grants[key][0] > now
-                    and len(self.stream_grants) + len(STREAMS) <= GRANT_LIMIT):
+            if (
+                self.stream_grants[key][0] > now
+                and len(self.stream_grants) + len(STREAMS) <= GRANT_LIMIT
+            ):
                 break
             del self.stream_grants[key]
         tickets = {}
@@ -899,15 +953,28 @@ class Gateway:
 
     async def ip_stream(self, request):
         action = request.match_info["action"]
-        if (request.host != NODES[self.node] or request.query_string or action not in STREAMS
-                or request.headers.get("Upgrade", "").lower() != "websocket"):
+        if (
+            request.host != NODES[self.node]
+            or request.query_string
+            or action not in STREAMS
+            or request.headers.get("Upgrade", "").lower() != "websocket"
+        ):
             raise web.HTTPNotFound()
         self.origin(request)
         values = request.headers.getall("Sec-WebSocket-Protocol", [])
-        options = [p.strip() for p in values[0].split(",")] if len(values) == 1 else []
-        allowed = ("binary", motion.PROTOCOL) if action == "display" else ("binary",)
-        if (len(options) != 2 or options[0] not in allowed
-                or not re.fullmatch(r"ave-ticket[.][A-Za-z0-9_-]{43}", options[1])):
+        if len(values) == 1:
+            options = [p.strip() for p in values[0].split(",")]
+        else:
+            options = []
+        if action == "display":
+            allowed = ("binary", motion.PROTOCOL)
+        else:
+            allowed = ("binary",)
+        if (
+            len(options) != 2
+            or options[0] not in allowed
+            or not re.fullmatch(r"ave-ticket[.][A-Za-z0-9_-]{43}", options[1])
+        ):
             raise web.HTTPUnauthorized()
         token = options[1].split(".", 1)[1]
         grant = self.stream_grants.pop(token, None)
@@ -917,7 +984,9 @@ class Gateway:
         if session.node != self.node or not session.device:
             raise web.HTTPUnauthorized()
         self.check_device(session.device)
-        return await self.forward(request, session.sid, self.node, session.slot, action, session.device)
+        return await self.forward(
+            request, session.sid, self.node, session.slot, action, session.device
+        )
 
     async def public(self, request):
         action = request.match_info["action"]
@@ -999,7 +1068,10 @@ class Gateway:
             data = await request.json()
         except ValueError:
             raise web.HTTPBadRequest() from None
-        devices = data.get("devices") if isinstance(data, dict) else None
+        if isinstance(data, dict):
+            devices = data.get("devices")
+        else:
+            devices = None
         if (
             not isinstance(devices, list)
             or not 1 <= len(devices) <= REVOCATION_BATCH

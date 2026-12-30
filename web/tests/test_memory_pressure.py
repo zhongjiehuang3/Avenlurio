@@ -55,7 +55,9 @@ class ReclaimProtocolTests(unittest.IsolatedAsyncioTestCase):
         async def open_channel(event):
             local, remote = socket.socketpair()
             reader, writer = await asyncio.open_connection(sock=remote)
-            receiver = asyncio.create_task(session.receive(*await asyncio.open_connection(sock=local)))
+            receiver = asyncio.create_task(
+                session.receive(*await asyncio.open_connection(sock=local))
+            )
             self.addAsyncCleanup(asyncio.wait_for, receiver, 1)
             self.addAsyncCleanup(writer.wait_closed)
             self.addCleanup(writer.close)

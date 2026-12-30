@@ -6,6 +6,8 @@ Avenlurio (Ave) lets you control a remote Chrome workspace from a browser. Each 
 
 Open [Ave](https://avenlurio.zhongjiehuang.com/) in Chrome. The sign-in form starts in English (UK). Choose **简体中文** to use Chinese for the controls and the remote browser. The tab remembers the choice for the session. Switching the interface leaves the active Chrome profile and its contents intact.
 
+For development, start with the [local checks](#local-checks). The [installation guide](#installation-and-maintenance) covers the Linux services needed for a full remote desktop.
+
 ## Using a workspace
 
 Enter the shared password and select a server or leave **Automatic** selected. Enter a URL or search term and choose **Open**, or choose a site from **Quick links**. The site runs in Chrome on the selected server. Click, scroll and type in the remote display.
@@ -14,7 +16,7 @@ Enter the shared password and select a server or leave **Automatic** selected. E
 - The server menu lists Servers 1, 2 and 4 and **Automatic**. Switching reloads the page. Each workspace retains its own tabs and accounts. If the selected workspace is busy, wait for its controller to disconnect.
 - The server menu shows display round-trip time, including network and queuing delays. The website may need additional time to respond. A slow connection activates low-bandwidth mode until the next connection.
 - New sessions start with an empty tab. The restore control shows the number of open tabs and brings back a minimised window. Opening a URL also restores it.
-- In a loaded article, choose **Read** (under **Tools** on phones). Adjust the text size or switch to dark paper. **Back** or Esc restores the remote page at its original position. This pauses display updates and audio while keeping the workspace connected. The microphone switches off and needs a new click to resume.
+- In a loaded article, choose **Read** (under **Tools** on phones). Adjust the text size or switch to dark paper. **Back** or `Esc` restores the remote page at its original position. This pauses display updates and audio while keeping the workspace connected. The microphone switches off and needs a new click to resume.
 - Reading mode uses a snapshot of visible text. It omits media, links as actions, form controls and embedded frames. Very long pages show a partial article notice. Return to the browser for the rest, for interactive sites or to refresh a changing article.
 - **Video mode** sends a lower-resolution H.264 stream on compatible browsers. Exit video before selecting **Read**. If decoding stalls, Ave returns to standard browsing.
 - Focus a remote field, then use **Type text** with the keyboard and input methods on your device.
@@ -57,27 +59,34 @@ Microphone audio stays at 16 kHz mono PCM. Ave starts with 20 ms packets and swi
 
 ## Local checks
 
-Use Python 3, Node.js and GCC on Linux. From the repository root, create a virtual environment, install the gateway dependencies and run the tests.
+Use Python 3, Node.js and GCC on Linux. Install the [gateway requirements](web/requirements.txt) from the repository root.
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
 python3 -m pip install -r web/requirements.txt
-(
-  cd web
-  python3 -m unittest discover -s tests
-  node --test tests/*.mjs tests/*.cjs
-  gcc -Wall -Wextra -pthread -fsyntax-only chrome_host.c
-)
+```
+
+### Gateway, viewer and native host
+
+From the same shell, run the Python and Node.js suites and check the native host syntax.
+
+```sh
+cd web
+python3 -m unittest discover -s tests
+node --test tests/*.mjs tests/*.cjs
+gcc -Wall -Wextra -pthread -fsyntax-only chrome_host.c
 ```
 
 These checks exercise the gateway, workspace and browser logic. A full remote desktop also needs the system services described below.
+
+### File chooser
 
 Run `PYTHONPATH=. xvfb-run -a dbus-run-session -- python3 tests/chooser_smoke.py` from `web` with Chromium and xdotool installed. This starts a temporary profile and sends a small JavaScript file only to a loopback page. On upgrade install the updated requirements (including `dbus-next`), the worker and managed policy together. Restart the browser slot when idle. Repeat this check with `CHROME` set to the managed binary before changing Chrome versions.
 
 ## Installation and maintenance
 
-Run `web/install.sh` from the repository root. Use `uk` for London and `de` for Frankfurt. These examples use London.
+Run [`web/install.sh`](web/install.sh) from the repository root. Use `uk` for London and `de` for Frankfurt. These examples use London.
 
 1. Install dependencies and bundle the viewer with `sudo bash web/install.sh uk deps`. Install the app and systemd units with `sudo bash web/install.sh uk app`. Install Chrome and the extension with `sudo bash web/install.sh uk chrome`. The `viewer` step rebuilds just the client.
 2. Generate the shared authentication configuration interactively with `python3 web/auth.py`. Feed the same configuration to `sudo bash web/install.sh uk auth` and the equivalent `de auth` through standard input. Protect any temporary file with mode `0600` and remove it after distribution. It contains a scrypt verifier and node authentication keys.

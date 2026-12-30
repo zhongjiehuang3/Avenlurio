@@ -21,9 +21,15 @@ ID = re.compile(r"[a-f0-9]{32}")
 def valid_name(name):
     # Keep extensions and Unicode (including emoji). No paths or bidi overrides.
     return (
-        bool(name) and name not in (".", "..") and len(name.encode()) <= 255
-        and not any(c in "/\\" or unicodedata.category(c) == "Cc" or
-                    (unicodedata.category(c) == "Cf" and c not in "\u200c\u200d") for c in name)
+        bool(name)
+        and name not in (".", "..")
+        and len(name.encode()) <= 255
+        and not any(
+            c in "/\\"
+            or unicodedata.category(c) == "Cc"
+            or (unicodedata.category(c) == "Cf" and c not in "\u200c\u200d")
+            for c in name
+        )
     )
 
 
@@ -88,7 +94,12 @@ class Uploads:
 
     def _register(self, key, name, info):
         self.identities[key] = (info.st_dev, info.st_ino)
-        self.files[key] = {"id": key, "name": name, "size": info.st_size, "saved": info.st_mtime_ns // 1000000}
+        self.files[key] = {
+            "id": key,
+            "name": name,
+            "size": info.st_size,
+            "saved": info.st_mtime_ns // 1000000,
+        }
 
     def items(self):
         return sorted(self.files.values(), key=lambda item: item["saved"])
@@ -113,13 +124,16 @@ class Uploads:
             except OSError:
                 return None
             if (
-                not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                not stat.S_ISREG(info.st_mode)
+                or info.st_nlink != 1
                 or info.st_size != self.files[key]["size"]
                 or (info.st_dev, info.st_ino) != self.identities[key]
             ):
                 return None
             uris.append(path.as_uri())
-        return uris if len(set(uris)) == len(uris) else None
+        if len(set(uris)) == len(uris):
+            return uris
+        return None
 
     def delete(self, key):
         if self.task:
