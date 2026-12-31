@@ -108,3 +108,7 @@ For a two-slot upgrade, run `app` on both hosts. The installer stops the second 
 For desktop sleep and the native messaging bridge, run `app` and `chrome --integration-only`, then restart the browser service. Build with `gcc` and `libc6-dev` or supply `--native-host FILE` for the correct architecture and libc. Load staged extension updates when the desktop is idle.
 
 To rotate the password, regenerate and distribute the authentication configuration, then restart both services on both nodes to revoke previous credentials. Install Python dependencies with `deps` and restart both services.
+
+## Release and recovery
+
+Keep the web service and browser extension under stable download names. Record the Git commit, UTC deployment time and file digest when publishing. The packaging scripts generate Chrome’s required numeric fields in UTC and register exactly the build they pack. Keep dated copies of configuration outside the serving hosts.

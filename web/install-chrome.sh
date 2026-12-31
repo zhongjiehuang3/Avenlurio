@@ -72,7 +72,8 @@ pack_extension() {
     local pack="$stage/$1-pack"
     install -d -o ave-browser1 -g ave-browser-egress -m 0700 "$pack" "$pack/extension" "$pack/config" "$pack/cache"
     install -o ave-browser1 -g ave-browser-egress -m 0600 "$key" "$pack/key.pem"
-    install -m 0644 "chrome-$1"/{manifest.json,background.js} "$pack/extension/"
+    python3 build_manifest.py "chrome-$1/manifest.json" > "$stage/manifest.json"
+    install -m 0644 "$stage/manifest.json" "chrome-$1/background.js" "$pack/extension/"
     (cd "$pack" && ulimit -c 0 && runuser -u ave-browser1 -- env \
         XDG_CONFIG_HOME="$pack/config" XDG_CACHE_HOME="$pack/cache" \
         "$chrome/chrome" --headless --user-data-dir="$pack/profile" \

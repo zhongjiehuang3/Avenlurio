@@ -108,3 +108,7 @@ python3 -m pip install -r web/requirements.txt
 升级空闲休眠和 C 消息桥接时，运行 `app` 和 `chrome --integration-only`，再重启 `avenlurio-browser@1.service`。在节点上编译桥接需要 `gcc` 和 `libc6-dev`。也可以给 `chrome --integration-only` 传入 `--native-host FILE`，安装为该节点架构和 libc 构建好的 Linux 二进制。浏览器服务重启时会断开当前连接。如果现有 Chrome 资料先暂存了扩展更新，等工作区再次空闲后重启浏览器服务即可加载新版。
 
 更换共享密码时，重新生成并同步验证配置，再显式重启两台的 `avenlurio-web.service` 和 `avenlurio-browser@1.service`，使原有登录凭据和密码同时失效。更新 Python 依赖时用 `deps` 安装，再重启这两个服务。
+
+## 发布与恢复
+
+网页服务和浏览器扩展使用固定的下载名。发布时记录 Git 提交、UTC 时间和文件摘要。打包脚本按 UTC 自动填写浏览器要求的扩展编号，同一份清单用于打包和注册。配置副本按时间保存在服务主机之外。

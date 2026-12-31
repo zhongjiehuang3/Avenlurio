@@ -21,7 +21,8 @@ test "$(stat -c %u:%a "$key")" = 0:600
 chmod 0711 "$stage"
 install -o nobody -g nogroup -m 0700 -d "$stage/build" "$stage/build/extension"
 install -o nobody -g nogroup -m 0600 "$key" "$stage/build/local.pem"
-install -m 0644 "$src"/extension/{manifest,region}.json "$stage/build/extension/"
+python3 "$src/../build_manifest.py" "$src/extension/manifest.json" > "$stage/manifest.json"
+install -m 0644 "$stage/manifest.json" "$src/extension/region.json" "$stage/build/extension/"
 (
     cd "$stage/build"
     ulimit -c 0
@@ -34,7 +35,7 @@ install -m 0644 "$stage/build/extension.crx" "$out/japan.crx"
 openssl pkey -in "$key" -pubout -outform DER | python3 -c '
 import hashlib,sys
 print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:32].translate(str.maketrans("0123456789abcdef", "abcdefghijklmnop")))' >"$out/extension-id"
-python3 - "$src" "$out" "$root" <<'PY'
+python3 - "$stage/build" "$out" "$root" <<'PY'
 from pathlib import Path
 import sys,json
 src,out,root=map(Path,sys.argv[1:])
