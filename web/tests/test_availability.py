@@ -36,11 +36,11 @@ class AvailabilityTests(unittest.IsolatedAsyncioTestCase):
     async def test_lock_viewer_and_dead_desktop(self):
         async with self.slot.lock:
             self.assertEqual(await self.state(), "busy")
-        desk = self.slot.desktop = SimpleNamespace(
+        desktop = self.slot.desktop = SimpleNamespace(
             viewer=object(), stopping=False, healthy=lambda: False
         )
         self.assertEqual(await self.state(), "busy")
-        desk.viewer = None
+        desktop.viewer = None
         self.assertEqual(await self.state(), "unavailable")
 
     @patch("browser.shutil.which", return_value="/bin/mock")
@@ -70,21 +70,24 @@ class PeerAvailabilityTests(unittest.IsolatedAsyncioTestCase):
     async def test_only_japan_retries_peer_transport_error(self):
         from app import Gateway, ORIGIN
 
-        url = f"{ORIGIN}/api/server-availability?scope=local"
+        peer_url = f"{ORIGIN}/api/server-availability?scope=local"
         client = Mock()
         context = AsyncMock()
         context.__aenter__.return_value = SimpleNamespace(
             status=200, json=AsyncMock(return_value={"state": "busy"})
         )
         client.get.side_effect = [asyncio.TimeoutError(), context]
-        jp = SimpleNamespace(node="jp")
-        self.assertEqual(await Gateway.read_availability(jp, client, url), "busy")
+        japan_gateway = SimpleNamespace(node="jp")
+        self.assertEqual(
+            await Gateway.read_availability(japan_gateway, client, peer_url), "busy"
+        )
         self.assertEqual(client.get.call_count, 2)
-        for node, target in [("uk", url), ("jp", "http://localhost/availability")]:
+
+        for node, target in [("uk", peer_url), ("jp", "http://localhost/availability")]:
             client.get.reset_mock()
             client.get.side_effect = asyncio.TimeoutError()
-            status = await Gateway.read_availability(SimpleNamespace(node=node), client, target)
-            self.assertEqual(status, "unavailable")
+            state = await Gateway.read_availability(SimpleNamespace(node=node), client, target)
+            self.assertEqual(state, "unavailable")
             client.get.assert_called_once()
 
     async def test_explicit_unavailable_response_is_never_retried_or_hidden(self):

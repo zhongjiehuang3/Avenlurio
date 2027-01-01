@@ -13,10 +13,14 @@ async function activeTab() {
 }
 
 function canReclaim(tab) {
-  const inSplitView = tab.splitViewId !== undefined && tab.splitViewId !== chrome.tabs.SPLIT_VIEW_ID_NONE;
-  return Number.isInteger(tab.id) && tab.id >= 0 && tab.active === false && !tab.highlighted && !inSplitView &&
+  const inSplitView = tab.splitViewId !== undefined &&
+    tab.splitViewId !== chrome.tabs.SPLIT_VIEW_ID_NONE;
+  return (
+    Number.isInteger(tab.id) && tab.id >= 0 &&
+    tab.active === false && !tab.highlighted && !inSplitView &&
     !tab.discarded && tab.autoDiscardable && !tab.pinned && !tab.audible &&
-    tab.status === "complete" && !tab.pendingUrl;
+    tab.status === "complete" && !tab.pendingUrl
+  );
 }
 
 async function reclaimBackgroundTab() {
@@ -50,7 +54,10 @@ async function run(action, url) {
       const tab = await activeTab();
       if (action === "restore-page") {
         const tabs = await chrome.tabs.query({ windowType: "normal" });
-        if (tabs.length !== 1 || !tab || !["about:blank", "chrome://newtab/"].includes(tab.pendingUrl || tab.url)) {
+        if (
+          tabs.length !== 1 || !tab ||
+          !["about:blank", "chrome://newtab/"].includes(tab.pendingUrl || tab.url)
+        ) {
           return false;
         }
       }
@@ -94,8 +101,11 @@ function recordVisit({ frameId, url, documentLifecycle }) {
   if (frameId === 0 && documentLifecycle === "active") send({ event: "visit", url });
 }
 
-for (const event of [chrome.webNavigation.onCommitted, chrome.webNavigation.onHistoryStateUpdated,
-  chrome.webNavigation.onReferenceFragmentUpdated]) {
+for (const event of [
+  chrome.webNavigation.onCommitted,
+  chrome.webNavigation.onHistoryStateUpdated,
+  chrome.webNavigation.onReferenceFragmentUpdated,
+]) {
   event.addListener(recordVisit, navigationFilter);
 }
 

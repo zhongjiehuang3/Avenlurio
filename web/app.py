@@ -97,13 +97,22 @@ def automatic_server(fallback, state=Path("/run/zh-app-balance/state.json")):
     """Only for new workspaces. Keep resume, direct choice and capacity checks intact."""
     try:
         sample = json.loads(state.read_bytes())
-        if sample["node"] != 2 or not -3 <= time.time() - sample["at"] < 25:
+        if sample["node"] != 2:
             return fallback
-        de, uk = (float(sample["scores"][n]) for n in ("1", "2"))
-        if not (0 <= de <= 100 and 0 <= uk <= 100):
+        age_seconds = time.time() - sample["at"]
+        if not -3 <= age_seconds < 25:
             return fallback
+
+        de_score, uk_score = (float(sample["scores"][key]) for key in ("1", "2"))
+        if not (0 <= de_score <= 100 and 0 <= uk_score <= 100):
+            return fallback
+
         # Reserve some headroom for the database in London.
-        return "de" if de < 85 and de <= uk + 5 else "uk" if uk < de else fallback
+        if de_score < 85 and de_score <= uk_score + 5:
+            return "de"
+        if uk_score < de_score:
+            return "uk"
+        return fallback
     except (OSError, ValueError, TypeError, KeyError, OverflowError):
         return fallback
 
@@ -419,11 +428,13 @@ class Gateway:
     async def read_availability(self, client, url, headers=None):
         # Only the Japan gateway's public peer status GETs cross continents.
         # Keep the local worker deadline and explicit unavailable states intact.
-        peer = self.node == "jp" and url == f"{ORIGIN}/api/server-availability?scope=local"
+        is_japan_peer_check = (
+            self.node == "jp" and url == f"{ORIGIN}/api/server-availability?scope=local"
+        )
         deadline = time.monotonic() + 3.4
-        for attempt in range(2 if peer else 1):
+        for attempt in range(2 if is_japan_peer_check else 1):
             timeout = AVAILABILITY_TIMEOUT
-            if peer:
+            if is_japan_peer_check:
                 remaining = deadline - time.monotonic()
                 if remaining < 0.25:
                     break
@@ -438,7 +449,7 @@ class Gateway:
             except ValueError:
                 break
             except TRANSPORT_ERRORS:
-                if not peer or attempt:
+                if not is_japan_peer_check or attempt:
                     break
         return "unavailable"
 
@@ -512,7 +523,7 @@ class Gateway:
             action = "open-chrome"
         else:
             action = "start-chrome"
-        busy = False
+        saw_busy = False
         async with self.allocation:
             for slot, client in self.workers.items():
                 try:
@@ -526,10 +537,10 @@ class Gateway:
                                 result = {}
                             if isinstance(result, dict):
                                 return 200, {**result, "node": self.node, "slot": slot}
-                        busy |= response.status == 409
+                        saw_busy |= response.status == 409
                 except (ValueError, *TRANSPORT_ERRORS):
                     continue
-        if busy:
+        if saw_busy:
             return (409, {"error": BUSY})
         return (503, {"error": UNAVAILABLE})
 
@@ -564,13 +575,15 @@ class Gateway:
         else:
             backup = self.node
         self.next_node = backup
-        busy = False
+
+        saw_busy = False
         for node in (primary, backup):
             status, result = await self.start_on(node, sid, options)
             if status == 200:
                 return status, result
-            busy |= status == 409
-        if busy:
+            saw_busy |= status == 409
+        # One busy node is enough to distinguish capacity from a total outage.
+        if saw_busy:
             return (409, {"error": BUSY})
         return (503, {"error": UNAVAILABLE})
 

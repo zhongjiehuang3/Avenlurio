@@ -252,28 +252,34 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(Uploads(self.slot.cache).used, 0)
 
     async def test_upload_relay_duplicates_quota_and_clear(self):
-        files = self.slot.uploads
+        uploads = self.slot.uploads
         body = b"a" * (CHUNK + 300)
         self.assertEqual(await self.transfer("文档.txt", body), b"done")
-        self.assertEqual((files.directory / files.items()[0]["id"] / "文档.txt").read_bytes(), body)
+        self.assertEqual(
+            (uploads.directory / uploads.items()[0]["id"] / "文档.txt").read_bytes(), body
+        )
         self.assertEqual(await self.transfer("文档.txt", b"second"), b"done")
         self.assertEqual(
-            (files.directory / files.items()[1]["id"] / "文档 (1).txt").read_bytes(), b"second"
+            (uploads.directory / uploads.items()[1]["id"] / "文档 (1).txt").read_bytes(),
+            b"second",
         )
         self.assertEqual(await self.transfer("empty", b""), b"done")
         self.assertEqual(await self.transfer("fourth", b"4"), b"done")
         self.assertEqual(await self.transfer("fifth", b"5"), b"done")
+
         async with self.client.get(
             "/api/session/uploads?node=de", headers=self.upload_headers()
-        ) as res:
-            data = await res.json()
-            self.assertEqual(data, files.items())
-        for key, expected in [(data[0]["id"], 4), (None, 0)]:
+        ) as response:
+            stored = await response.json()
+            self.assertEqual(stored, uploads.items())
+
+        for upload_id, expected_count in [(stored[0]["id"], 4), (None, 0)]:
             status, _ = await self.post(
-                "/api/session/delete-uploads?node=de", {"server": 1, "id": key}
+                "/api/session/delete-uploads?node=de", {"server": 1, "id": upload_id}
             )
             self.assertEqual(status, 204)
-            self.assertEqual(len(list(files.directory.iterdir())), expected)
+            self.assertEqual(len(list(uploads.directory.iterdir())), expected_count)
+        # Clearing uploads leaves the browser's downloads intact.
         self.assertEqual(len(self.desktop.files), 2)
 
     async def test_upload_restrictions_and_abort(self):
@@ -288,6 +294,7 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaises(ValueError):
                 file_info(json.dumps({"name": name, "size": size}).encode())
+
         for node, headers in [
             ("uk", self.upload_headers()),
             ("de", {**self.upload_headers(), "Origin": "https://example.org"}),
@@ -298,6 +305,8 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
                 await self.client.ws_connect(
                     "/api/session/upload?node=" + node, headers=headers, protocols=("binary",)
                 )
+
+        # Disconnect with one byte outstanding, before the upload can be published.
         async with self.client.ws_connect(
             "/api/session/upload?node=de", headers=self.upload_headers(), protocols=("binary",)
         ) as ws:
@@ -307,6 +316,7 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await ws.receive_bytes(), b"next")
             self.assertEqual(files.items(), [])
             self.assertTrue(files.pending.is_file())
+
         for _ in range(50):
             if not files.pending:
                 break
@@ -347,18 +357,19 @@ class WorkspaceDeletionTests(unittest.IsolatedAsyncioTestCase):
         status, _ = await self.post(path, {"server": 1, "id": "invalid"})
         self.assertEqual(status, 400)
 
-        for file_id, expected in (
+        for file_id, expected_ids in (
             (self.first, {self.second}),
             (self.first, {self.second}),
             (None, set()),
         ):
             status, _ = await self.post(path, {"server": 1, "id": file_id})
             self.assertEqual(status, 204)
-            self.assertEqual(set(self.desktop.files), expected)
+            self.assertEqual(set(self.desktop.files), expected_ids)
             index = self.desktop.data / "files.json"
-            self.assertEqual(set(json.loads(index.read_text())), expected)
+            self.assertEqual(set(json.loads(index.read_text())), expected_ids)
             for stored_id in (self.first, self.second):
-                self.assertEqual((self.desktop.data / stored_id).exists(), stored_id in expected)
+                self.assertEqual((self.desktop.data / stored_id).exists(), stored_id in expected_ids)
+
         self.assertEqual(self.slot.history.entries(None)["entries"][0]["url"], self.history_url)
         self.assertTrue((self.desktop.data / "profile").is_dir())
 

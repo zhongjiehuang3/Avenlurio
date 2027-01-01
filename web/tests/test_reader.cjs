@@ -8,7 +8,9 @@ const source = readFileSync(join(__dirname, "../chrome-reader/background.js"), "
 const event = { addListener() {} };
 
 async function snapshot({ url = "https://example.org/article?private=1", change, pendingUrl } = {}) {
-  let receive, reply, injected;
+  let receive;
+  let reply;
+  let injected;
   const port = {
     onMessage: { addListener(listener) { receive = listener; } },
     onDisconnect: event,
@@ -44,14 +46,23 @@ test("reader targets the current document and returns only the source host", asy
 });
 
 test("no script is run in privileged pages, credential URLs or pending navigations", async () => {
-  for (const options of [{ url: "chrome://settings" }, { url: "about:blank" }, { url: "file:///test" },
-    { url: "https://user@example.org/" }, { pendingUrl: "https://example.org/next" }]) {
+  for (const options of [
+    { url: "chrome://settings" },
+    { url: "about:blank" },
+    { url: "file:///test" },
+    { url: "https://user@example.org/" },
+    { pendingUrl: "https://example.org/next" },
+  ]) {
     assert.deepEqual(await snapshot(options), { injected: undefined, result: null });
   }
 });
 
 test("discard text on tab switch, URL change or a reload of the same URL", async () => {
-  for (const change of [tab => tab.id++, tab => tab.url += "#next", (_, frame) => frame.documentId = "two"]) {
+  for (const change of [
+    tab => tab.id++,
+    tab => tab.url += "#next",
+    (_, frame) => frame.documentId = "two",
+  ]) {
     assert.equal((await snapshot({ change })).result, null);
   }
 });

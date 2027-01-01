@@ -1,5 +1,7 @@
 import { StreamRoutes } from "./routes.js";
-import { t, fileSize, browserLanguage, initialiseLanguage, changeLanguage, serverMessage } from "./language.js";
+import {
+  t, fileSize, browserLanguage, initialiseLanguage, changeLanguage, serverMessage,
+} from "./language.js";
 import { RemoteAudio } from "./audio.js";
 import { RemoteMicrophone } from "./microphone.js";
 import { createReader } from "./reader.js";
@@ -44,17 +46,21 @@ const availabilityLabels = {
 };
 const reconnectDelays = [300, 750, 1600, 3000, 5000, 7500];
 const deviceViews = typeof BroadcastChannel === "function" ? new BroadcastChannel("ave-device-views") : null;
+
 let rfb;
 let videoMode = false;
 let serverId;
 let sessionNode;
 let dataView;
-let connecting;
-let recovering;
-let switching = false;
-let ending = false;
-let active = false;
-let connected = false;
+
+// Recovery can keep the same workspace through several display connections.
+let displayAttempt;
+let recoveryController;
+let switchingServer = false;
+let endingSession = false;
+let workspaceActive = false;
+let displayConnected = false;
+
 let tabCountSocket;
 let tabCountRetry;
 let soundWanted = null;
@@ -79,7 +85,8 @@ const routes = new StreamRoutes({
   fallback: socketUrl,
   changed: renderServer,
 });
-let displayRoute, tabAttempt;
+let displayRoute;
+let tabAttempt;
 const audio = new RemoteAudio(audioElement, () => routes.socket("audio"), (reason) => {
   clearTimeout(audioStableTimer);
   if (reason) {
@@ -87,12 +94,12 @@ const audio = new RemoteAudio(audioElement, () => routes.socket("audio"), (reaso
     showNotice(reason === "blocked" ? t("Select “Enable audio” to resume playback.") : t("This browser cannot play Ave audio."));
     return;
   }
-  if (!connected || !soundWanted) return;
+  if (!displayConnected || !soundWanted) return;
   showNotice(audioRetryNotice());
   const delay = Math.min(650 * 2 ** audioRetries, 8000);
   audioRetries = Math.min(audioRetries + 1, 4);
   audioRetryTimer = setTimeout(() => {
-    if (connected && soundWanted) audio.start();
+    if (displayConnected && soundWanted) audio.start();
   }, delay);
 });
 if (microphoneButton && toolsButton) toolsButton.before(microphoneButton);
@@ -100,8 +107,16 @@ if (microphoneButton && toolsButton) toolsButton.before(microphoneButton);
 function renderMicrophone(state) {
   audio.setDuplex(state !== "off");
   if (!microphoneButton) return;
-  const action = { off: t("Enable microphone"), starting: t("Cancel microphone setup"), retrying: t("Cancel microphone reconnection"), active: t("Mute microphone") }[state];
-  microphoneButton.textContent = { starting: t("Starting"), retrying: t("Reconnecting") }[state] ?? t("Microphone");
+  const action = {
+    off: t("Enable microphone"),
+    starting: t("Cancel microphone setup"),
+    retrying: t("Cancel microphone reconnection"),
+    active: t("Mute microphone"),
+  }[state];
+  microphoneButton.textContent = {
+    starting: t("Starting"),
+    retrying: t("Reconnecting"),
+  }[state] ?? t("Microphone");
   microphoneButton.setAttribute("aria-label", action);
   microphoneButton.setAttribute("aria-pressed", String(state === "active"));
   microphoneButton.title = action;
@@ -119,7 +134,7 @@ const reader = createReader({
     microphone.stop();
   },
   resume() {
-    if (!connected || !rfb) return;
+    if (!displayConnected || !rfb) return;
     rfb.setReading(false);
     rfb.focus();
     if (soundWanted) audio.start();
@@ -156,12 +171,17 @@ async function request(path, data, signal) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
   };
-  const url = path === "/api/status" || path === "/api/login" || path === availabilityUrl ? path : workspaceUrl(path);
+  const unscoped = path === "/api/status" || path === "/api/login" || path === availabilityUrl;
+  const url = unscoped ? path : workspaceUrl(path);
   const response = await fetch(url, { ...options, signal });
   const json = response.headers.get("content-type")?.startsWith("application/json")
     ? await response.json() : {};
   if (!response.ok) {
-    const error = new Error(serverMessage(json.error) || (response.status >= 500 ? t("All servers are unavailable") : t("The operation could not be completed")));
+    const error = new Error(
+      serverMessage(json.error) || (response.status >= 500
+        ? t("All servers are unavailable")
+        : t("The operation could not be completed"))
+    );
     error.status = response.status;
     throw error;
   }
@@ -265,10 +285,14 @@ function streamPath() {
 
 function renderServer() {
   const badge = byId("node");
-  const confirmed = connected && Number.isInteger(serverId);
+  const confirmed = displayConnected && Number.isInteger(serverId);
   const waiting = retryButton.hidden;
-  const compactLabel = confirmed ? t("Server {0}", serverId) : waiting ? t("Connecting") : t("Temporarily unavailable");
-  const label = confirmed ? t("Connected to {0}", compactLabel) : waiting ? t("Connecting to server") : t("Server unavailable");
+  const compactLabel = confirmed
+    ? t("Server {0}", serverId)
+    : waiting ? t("Connecting") : t("Temporarily unavailable");
+  const label = confirmed
+    ? t("Connected to {0}", compactLabel)
+    : waiting ? t("Connecting to server") : t("Server unavailable");
   const visibleLabel = compactViewport.matches ? compactLabel : label;
   if (badge.textContent !== visibleLabel) badge.textContent = visibleLabel;
   serverSwitch?.setAttribute("aria-label", t("Switch server. {0}", label));
@@ -307,12 +331,12 @@ function setSound(wanted) {
   soundWanted = wanted;
   soundButton.textContent = wanted ? t("Disable audio") : t("Enable audio");
   soundButton.setAttribute("aria-pressed", String(wanted === true));
-  if (wanted && connected) audio.start();
+  if (wanted && displayConnected) audio.start();
   else audio.stop();
 }
 
 function enableSoundOnInteraction() {
-  if (connected && soundWanted === null) setSound(true);
+  if (displayConnected && soundWanted === null) setSound(true);
 }
 
 function showTabCount(count = null) {
@@ -323,10 +347,10 @@ function showTabCount(count = null) {
 }
 
 async function connectTabCount() {
-  if (!tabCount || !connected || tabCountSocket) return;
+  if (!tabCount || !displayConnected || tabCountSocket) return;
   const attempt = tabAttempt = {};
   const open = await routes.socket("tabs");
-  if (!open || !connected || tabAttempt !== attempt || tabCountSocket) return;
+  if (!open || !displayConnected || tabAttempt !== attempt || tabCountSocket) return;
   const socket = open();
   if (!socket) return;
   tabCountSocket = socket;
@@ -358,7 +382,7 @@ async function connectTabCount() {
     tabCountSocket = undefined;
     if (dataView?.choice) closeData();
     showTabCount();
-    if (connected) tabCountRetry = setTimeout(connectTabCount, 2000);
+    if (displayConnected) tabCountRetry = setTimeout(connectTabCount, 2000);
   });
 }
 
@@ -371,19 +395,20 @@ function disconnectTabCount() {
   showTabCount();
 }
 
-function setConnected(value) {
-  connected = value;
+function setDisplayConnected(value) {
+  displayConnected = value;
   reader.setAvailable(value && typeof rfb?.setReading === "function", videoMode);
   renderServer();
   soundButton.disabled = !value;
   videoButton.disabled = !value || !rfb?.videoSupported;
   videoButton.textContent = videoMode ? t("Exit video") : t("Video mode");
   videoButton.setAttribute("aria-pressed", String(videoMode));
-  videoButton.title = value && !rfb?.videoSupported ? t("This browser cannot decode the video.") :
-    videoMode ? t("Return to standard browsing mode") : t("Prioritise smooth playback over image quality");
+  videoButton.title = value && !rfb?.videoSupported
+    ? t("This browser cannot decode the video.")
+    : videoMode ? t("Return to standard browsing mode") : t("Prioritise smooth playback over image quality");
   if (microphoneButton) microphoneButton.disabled = !value;
   if (restoreWindowButton) restoreWindowButton.disabled = !value;
-  dataButton.disabled = !value || ending;
+  dataButton.disabled = !value || endingSession;
   if (value) {
     connectTabCount();
     microphone.resumeConnection();
@@ -402,10 +427,11 @@ function setConnected(value) {
 
 function scheduleRecovery(message = t("Browser disconnected")) {
   clearTimeout(reconnectTimer);
-  if (!active || switching || ending) return;
+  if (!workspaceActive || switchingServer || endingSession) return;
   const delay = reconnectDelays[retries];
   if (delay !== undefined) retries += 1;
-  showStatus(/^(?:Server |All servers|服务器)/.test(message) ? message : t("Disconnected. Reconnecting…"), delay === undefined);
+  const isServerNotice = /^(?:Server |All servers|服务器)/.test(message);
+  showStatus(isServerNotice ? message : t("Disconnected. Reconnecting…"), delay === undefined);
   reconnectTimer = setTimeout(recover, delay ?? 15000);
 }
 
@@ -416,30 +442,33 @@ function fallbackVideo() {
 }
 
 function displayLost(current) {
-  if (rfb !== current || !active) return;
-  if (displayRoute?.direct && !connected) routes.failed(displayRoute);
+  if (rfb !== current || !workspaceActive) return;
+  if (displayRoute?.direct && !displayConnected) routes.failed(displayRoute);
   else if (videoMode) fallbackVideo();
   routes.closed(displayRoute);
   displayRoute = undefined;
   clearTimeout(handshakeTimer);
   clearTimeout(stableTimer);
   microphone.pauseConnection();
-  setConnected(false);
+  setDisplayConnected(false);
   rfb = undefined;
   scheduleRecovery();
 }
 
 async function connect(released) {
-  if (!active || rfb || connecting || switching) return;
+  if (!workspaceActive || rfb || displayAttempt || switchingServer) return;
   const attempt = {};
-  connecting = attempt;
+  displayAttempt = attempt;
   showStatus(t("Connecting to the browser…"));
   try {
     const [{ default: RFB }, link] = await Promise.all([
-      import(viewerModule), routes.route("display", videoMode ? "ave-video-v1" : "binary"), released,
+      import(viewerModule),
+      routes.route("display", videoMode ? "ave-video-v1" : "binary"),
+      released,
     ]);
     if (!link) return;
-    if (!active || connecting !== attempt || switching || ending) return;
+    // Closing the display invalidates this attempt even if the workspace stays active.
+    if (!workspaceActive || displayAttempt !== attempt || switchingServer || endingSession) return;
     const profile = displayProfile(sessionNode, videoMode, displayChoice);
     const { limited } = profile;
     displayRoute = link.choice;
@@ -458,7 +487,7 @@ async function connect(released) {
     current.resizeSession = !videoMode;
     current.showDotCursor = videoMode;
     handshakeTimer = setTimeout(() => {
-      if (rfb !== current || connected) return;
+      if (rfb !== current || displayConnected) return;
       displayLost(current);
       current.disconnect();
     }, link.choice.direct ? 5000 : 12000);
@@ -466,12 +495,16 @@ async function connect(released) {
       if (rfb !== current) return;
       clearTimeout(handshakeTimer);
       routes.openedChannel(link.choice);
-      setConnected(true);
+      setDisplayConnected(true);
       const label = byId("display-latency");
-      stopDisplayWatch = videoMode ? watchVideo(current, label, () => {
-        displayLost(current);
-        current.disconnect();
-      }) : watchDisplay(current, display, label, limited, profile);
+      if (videoMode) {
+        stopDisplayWatch = watchVideo(current, label, () => {
+          displayLost(current);
+          current.disconnect();
+        });
+      } else {
+        stopDisplayWatch = watchDisplay(current, display, label, limited, profile);
+      }
       showStatus("");
       if (byId("page-notice").textContent === videoRetryNotice()) showNotice("");
       if (soundWanted) audio.start();
@@ -479,19 +512,19 @@ async function connect(released) {
     });
     current.addEventListener("disconnect", () => displayLost(current));
   } catch {
-    if (active && connecting === attempt) {
+    if (workspaceActive && displayAttempt === attempt) {
       if (displayRoute?.direct) routes.failed(displayRoute);
       else fallbackVideo();
       closeDisplay(true);
       scheduleRecovery(t("Could not connect to the browser"));
     }
   } finally {
-    if (connecting === attempt) connecting = undefined;
+    if (displayAttempt === attempt) displayAttempt = undefined;
   }
 }
 
 function enter(node) {
-  active = true;
+  workspaceActive = true;
   entrance.hidden = true;
   workspace.hidden = false;
   setNode(node);
@@ -500,12 +533,12 @@ function enter(node) {
 
 function cancelRecovery() {
   clearTimeout(reconnectTimer);
-  recovering?.abort();
-  recovering = undefined;
+  recoveryController?.abort();
+  recoveryController = undefined;
 }
 
 function closeDisplay(keepMicrophone = false) {
-  connecting = undefined;
+  displayAttempt = undefined;
   clearTimeout(handshakeTimer);
   clearTimeout(stableTimer);
   routes.closed(displayRoute);
@@ -514,13 +547,13 @@ function closeDisplay(keepMicrophone = false) {
   rfb = undefined;
   if (keepMicrophone) microphone.pauseConnection();
   else microphone.stop();
-  setConnected(false);
+  setDisplayConnected(false);
   previous?.disconnect();
   display.replaceChildren();
 }
 
 function reset(message = "") {
-  active = false;
+  workspaceActive = false;
   videoMode = false;
   sessionNode = undefined;
   routes.reset();
@@ -543,38 +576,42 @@ function reset(message = "") {
 }
 
 async function recover() {
-  if (!active || rfb || connecting || recovering || switching || ending) return;
+  if (
+    !workspaceActive || rfb || displayAttempt || recoveryController ||
+    switchingServer || endingSession
+  ) return;
   clearTimeout(reconnectTimer);
   const attempt = new AbortController();
-  recovering = attempt;
+  recoveryController = attempt;
   const deadline = setTimeout(() => attempt.abort(), 55000);
   showStatus(t("Connecting to the browser…"));
   try {
     const session = await request("/api/recover", {}, attempt.signal);
-    if (!active || recovering !== attempt) return;
+    if (!workspaceActive || recoveryController !== attempt) return;
     setNode(session.node);
     routes.seed(session.streams);
     await connect();
   } catch (error) {
-    if (!active || recovering !== attempt) return;
+    if (!workspaceActive || recoveryController !== attempt) return;
     if (error.status === 401) reset(t("Your session has ended. Enter your password again."));
     else scheduleRecovery(error.status ? error.message : t("Network interrupted. Please try again."));
   } finally {
     clearTimeout(deadline);
-    if (recovering === attempt) recovering = undefined;
+    if (recoveryController === attempt) recoveryController = undefined;
   }
 }
 
 function switchServer(node) {
-  if (!active || switching || ending) return;
+  if (!workspaceActive || switchingServer || endingSession) return;
   serverDialog.close();
   const previous = savedServer();
   if (!pinServer(node)) return showNotice(t("Allow cookies to choose a server."));
   // Locking the current automatic choice also changes the transport.
   // Re-selecting a relayed connection retries the direct route immediately.
-  if (node && node === previous && node === sessionNode && routes.opened.display?.direct
-      && Object.values(routes.opened).every(link => link.direct)) return;
-  switching = true;
+  const alreadyDirect = node && node === previous && node === sessionNode &&
+    routes.opened.display?.direct && Object.values(routes.opened).every(link => link.direct);
+  if (alreadyDirect) return;
+  switchingServer = true;
   microphone.stop();
   closeDisplay();
   const next = new URL(location.href);
@@ -634,7 +671,7 @@ window.addEventListener("pagehide", () => {
 });
 window.addEventListener("online", () => {
   refreshServerAvailability();
-  if (!active || rfb || connecting || recovering || switching) return;
+  if (!workspaceActive || rfb || displayAttempt || recoveryController || switchingServer) return;
   retries = 0;
   recover();
 });
@@ -654,8 +691,11 @@ byId("signin").addEventListener("submit", async (event) => {
       return;
     }
     const node = selected || await localServer();
-    const login = request("/api/login", { password: input.value, node: node || null,
-      language: loginLanguage?.value }, AbortSignal.timeout(55000));
+    const login = request("/api/login", {
+      password: input.value,
+      node: node || null,
+      language: loginLanguage?.value,
+    }, AbortSignal.timeout(55000));
     input.value = "";
     const session = await login;
     enter(session.node);
@@ -698,9 +738,9 @@ async function navigate(url) {
   enableSoundOnInteraction();
   try {
     await request("/api/session/navigate", { url }, AbortSignal.timeout(10000));
-    if (active && !switching && rfb === view) await restoreWindow();
+    if (workspaceActive && !switchingServer && rfb === view) await restoreWindow();
   } catch (error) {
-    if (active && !switching && rfb === view) {
+    if (workspaceActive && !switchingServer && rfb === view) {
       showNotice(error.status ? error.message : t("The page request timed out or was interrupted. Please try again."));
     }
   }
@@ -803,7 +843,7 @@ display.addEventListener("focusout", ({ target }) => {
 });
 display.addEventListener("click", enableSoundOnInteraction, { capture: true });
 restoreWindowButton?.addEventListener("click", async () => {
-  if (!connected || switching) return;
+  if (!displayConnected || switchingServer) return;
   showNotice("");
   try {
     await restoreWindow();
@@ -819,7 +859,7 @@ try {
 
 function showDisplayChoices() {
   byId("display-settings")?.remove();
-  if (sessionNode !== "jp" || videoMode || !connected) return;
+  if (sessionNode !== "jp" || videoMode || !displayConnected) return;
   const field = document.createElement("label");
   field.id = "display-settings";
   field.textContent = t("Display quality");
@@ -830,7 +870,10 @@ function showDisplayChoices() {
   }
   select.value = displayChoice;
   select.addEventListener("change", () => {
-    if (!connected || !rfb || switching || ending || videoMode || sessionNode !== "jp") return;
+    if (
+      !displayConnected || !rfb || switchingServer || endingSession ||
+      videoMode || sessionNode !== "jp"
+    ) return;
     displayChoice = select.value;
     try { sessionStorage.setItem("ave.jp.display", displayChoice); } catch {}
     serverDialog.close();
@@ -856,7 +899,7 @@ function reconnectDisplay(nextVideoMode) {
   connect(released);
 }
 videoButton.addEventListener("click", () => {
-  if (!connected || !rfb?.videoSupported || switching || ending) return;
+  if (!displayConnected || !rfb?.videoSupported || switchingServer || endingSession) return;
   reconnectDisplay(!videoMode);
 });
 soundButton.addEventListener("click", () => {
@@ -865,7 +908,7 @@ soundButton.addEventListener("click", () => {
   rfb?.focus();
 });
 microphoneButton?.addEventListener("click", () => {
-  if (!connected || switching || ending) return;
+  if (!displayConnected || switchingServer || endingSession) return;
   showNotice("");
   enableSoundOnInteraction();
   microphone.toggle();
@@ -1003,7 +1046,11 @@ function sendFile(file, view, report) {
     const signal = view.controller.signal;
     const abort = () => finish("Upload cancelled.");
     const chunk = 256 * 1024;
-    let offset = 0, confirmed = 0, timer, ended = false;
+    let offset = 0;
+    let confirmed = 0;
+    let timer;
+    let ended = false;
+
     function finish(error) {
       if (ended) return;
       ended = true;
@@ -1052,12 +1099,21 @@ function sendFile(file, view, report) {
 
 async function syncUploads(deleteId, files = []) {
   const view = dataView;
-  if (!view || view.uploading || view.submitted || !connected || switching || ending) return;
+  if (
+    !view || view.uploading || view.submitted ||
+    !displayConnected || switchingServer || endingSession
+  ) return;
   view.uploading = true;
   updateSelection();
   const list = byId("uploads");
   const signal = view.controller.signal;
-  const buttons = () => [storageFilter, storageMore, byId("uploads-clear"), byId("upload-pick"), ...list.querySelectorAll("button, input")];
+  const buttons = () => [
+    storageFilter,
+    storageMore,
+    byId("uploads-clear"),
+    byId("upload-pick"),
+    ...list.querySelectorAll("button, input"),
+  ];
   buttons().forEach(button => { button.disabled = true; });
   updateClearWorkspaceButton();
   uploadStatus.textContent = "";
@@ -1148,7 +1204,10 @@ function downloadRow(file) {
   const remove = Object.assign(document.createElement("button"), { type: "button", textContent: t("Delete") });
   remove.setAttribute("aria-label", t("Delete download {0}", file.name));
   remove.addEventListener("click", () => {
-    if (dataView && !dataView.downloadsPending && confirm(t("Delete “{1}” from server {0}?", dataView.server, file.name))) {
+    if (
+      dataView && !dataView.downloadsPending &&
+      confirm(t("Delete “{1}” from server {0}?", dataView.server, file.name))
+    ) {
       updateDownloads(file.id);
     }
   });
@@ -1157,7 +1216,8 @@ function downloadRow(file) {
 }
 
 function updateClearWorkspaceButton() {
-  clearWorkspaceButton.disabled = !dataView || dataView.historyPending || dataView.downloadsPending || dataView.uploading;
+  clearWorkspaceButton.disabled = !dataView ||
+    dataView.historyPending || dataView.downloadsPending || dataView.uploading;
 }
 
 async function updateDownloads(deleteId) {
@@ -1275,7 +1335,7 @@ async function updateHistory({ more = false, deleteId } = {}) {
 }
 
 function openData(choice = null) {
-  if (!connected || switching || ending) return;
+  if (!displayConnected || switchingServer || endingSession) return;
   if (dataView?.choice?.id && dataView.choice.id === choice?.id) return;
   const wasOpen = dataDialog.open;
   if (dataView?.uploading && choice) {
@@ -1283,8 +1343,14 @@ function openData(choice = null) {
   } else {
     dataView?.controller.abort();
     dataView = {
-      controller: new AbortController(), server: serverId, uploads: [], before: null,
-      historyPending: false, downloadsPending: false, choice, selected: new Set(),
+      controller: new AbortController(),
+      server: serverId,
+      uploads: [],
+      before: null,
+      historyPending: false,
+      downloadsPending: false,
+      choice,
+      selected: new Set(),
     };
     byId("uploads").replaceChildren();
   }
@@ -1314,30 +1380,46 @@ dataDialog.addEventListener("close", () => {
   closeData();
 });
 byId("downloads-clear").addEventListener("click", () => {
-  if (dataView && !dataView.downloadsPending && confirm(t("Clear all downloads on server {0}?", dataView.server))) {
+  if (
+    dataView && !dataView.downloadsPending &&
+    confirm(t("Clear all downloads on server {0}?", dataView.server))
+  ) {
     updateDownloads(null);
   }
 });
 byId("history-more").addEventListener("click", () => updateHistory({ more: true }));
 byId("history-clear").addEventListener("click", () => {
-  if (dataView && !dataView.historyPending && confirm(t("Clear all browsing history on server {0}?", dataView.server))) {
+  if (
+    dataView && !dataView.historyPending &&
+    confirm(t("Clear all browsing history on server {0}?", dataView.server))
+  ) {
     updateHistory({ deleteId: null });
   }
 });
 clearWorkspaceButton.addEventListener("click", () => {
   const view = dataView;
-  if (!view || !active || switching || ending || clearWorkspaceButton.disabled) return;
+  if (
+    !view || !workspaceActive || switchingServer || endingSession || clearWorkspaceButton.disabled
+  ) return;
   const server = view.server;
-  if (!confirm(t("Clear the browser workspace on server {0}?\n\n", server)
-      + t("This clears history, downloads, tabs, website logins and caches, then disconnects. Files in server storage are kept."))) return;
+  const confirmed = confirm(
+    t("Clear the browser workspace on server {0}?\n\n", server)
+    + t("This clears history, downloads, tabs, website logins and caches, then disconnects. Files in server storage are kept.")
+  );
+  if (!confirmed) return;
   closeData();
-  leaveWorkspace("/api/clear-workspace", { server }, t("The workspace on server {0} has been cleared.", server), t("Could not confirm that the workspace was cleared. Please try again."));
+  leaveWorkspace(
+    "/api/clear-workspace",
+    { server },
+    t("The workspace on server {0} has been cleared.", server),
+    t("Could not confirm that the workspace was cleared. Please try again.")
+  );
 });
 
 async function leaveWorkspace(path, data, message, failure) {
-  if (!active || switching || ending) return;
+  if (!workspaceActive || switchingServer || endingSession) return;
   const node = sessionNode;
-  ending = true;
+  endingSession = true;
   microphone.stop();
   logoutButton.disabled = true;
   serverSwitch.disabled = true;
@@ -1351,16 +1433,16 @@ async function leaveWorkspace(path, data, message, failure) {
     if (error.status === 401) reset(t("Your session has ended. Enter your password again."));
     else showNotice(error.status === 409 ? error.message : failure);
   } finally {
-    ending = false;
+    endingSession = false;
     logoutButton.disabled = false;
     serverSwitch.disabled = false;
-    dataButton.disabled = !connected;
-    if (active && !connected) scheduleRecovery();
+    dataButton.disabled = !displayConnected;
+    if (workspaceActive && !displayConnected) scheduleRecovery();
   }
 }
 
 deviceViews?.addEventListener("message", ({ data }) => {
-  if (active && data?.node === sessionNode) reset(data.message);
+  if (workspaceActive && data?.node === sessionNode) reset(data.message);
 });
 
 logoutButton.addEventListener("click", () => {

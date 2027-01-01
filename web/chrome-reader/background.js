@@ -6,26 +6,34 @@ async function activeTab() {
 // Runs in Chrome's isolated world, in the selected main document only.
 // Return a bounded text snapshot. Never send the DOM, form state or link targets.
 function extractArticle() {
-  const excluded = 'nav, aside, footer, form, input, textarea, select, button, dialog, script, style, template, noscript, svg, canvas, video, audio, iframe, [hidden], [inert], [aria-hidden="true"], [role="navigation"], [role="textbox"], [contenteditable]:not([contenteditable="false"])';
+  const excluded = 'nav, aside, footer, form, input, textarea, select, button, dialog, ' +
+    'script, style, template, noscript, svg, canvas, video, audio, iframe, ' +
+    '[hidden], [inert], [aria-hidden="true"], [role="navigation"], [role="textbox"], ' +
+    '[contenteditable]:not([contenteditable="false"])';
   const visible = el => !el.closest(excluded) && el.checkVisibility({
     checkOpacity: true, checkVisibilityCSS: true, contentVisibilityAuto: false,
   });
   const root = ["[itemprop=articleBody]", "article", "main", "[role=main]"]
-    .map(selector => document.querySelector(selector)).find(el => el && visible(el)) || document.body;
+    .map(selector => document.querySelector(selector))
+    .find(el => el && visible(el)) || document.body;
   if (!root || !visible(root)) return null;
 
   const blocks = [];
   let title = "";
-  let size = 0;
-  let length = 0;
+  let usedBytes = 0;
+  let bodyLength = 0;
   let truncated = false;
   const encoder = new TextEncoder();
   // Chromium also escapes '<' and line separators when serialising native messages.
   const bytes = value => encoder.encode(JSON.stringify(value).replace(/[<\u2028\u2029]/gu, "\\u0000")).byteLength;
-  const tags = { H1: "heading", H2: "heading", H3: "heading", H4: "heading", H5: "heading",
-    H6: "heading", LI: "item", BLOCKQUOTE: "quote", PRE: "code" };
+  const tags = {
+    H1: "heading", H2: "heading", H3: "heading",
+    H4: "heading", H5: "heading", H6: "heading",
+    LI: "item", BLOCKQUOTE: "quote", PRE: "code",
+  };
   let group;
   let parts = [];
+
   function flush() {
     const kind = tags[group?.tagName] || "paragraph";
     let text = parts.join("");
@@ -38,23 +46,24 @@ function extractArticle() {
       return;
     }
     // Leave room in the 64 KiB native message for title, host and framing.
-    const left = 48000 - size - 40;
-    if (left < 128 || blocks.length >= 480) {
+    const remainingBytes = 48000 - usedBytes - 40;
+    if (remainingBytes < 128 || blocks.length >= 480) {
       truncated = true;
       return;
     }
-    if (bytes(text) > left) {
-      let low = 0, high = text.length;
+    if (bytes(text) > remainingBytes) {
+      let low = 0;
+      let high = text.length;
       while (low + 1 < high) {
         const mid = (low + high) >> 1;
-        if (bytes(text.slice(0, mid)) <= left) low = mid;
+        if (bytes(text.slice(0, mid)) <= remainingBytes) low = mid;
         else high = mid;
       }
       text = text.slice(0, low).replace(/[\uD800-\uDBFF]$/, "");
       truncated = true;
     }
-    size += bytes(text) + 40;
-    if (kind !== "heading") length += text.length;
+    usedBytes += bytes(text) + 40;
+    if (kind !== "heading") bodyLength += text.length;
     blocks.push({ kind, text });
   }
 
@@ -68,12 +77,22 @@ function extractArticle() {
       return NodeFilter.FILTER_SKIP;
     },
   });
-  let visited = 0, buffered = 0;
+  let visited = 0;
+  let buffered = 0;
   while (!truncated && walker.nextNode()) {
-    if (++visited > 12000) { truncated = true; break; }
+    if (++visited > 12000) {
+      truncated = true;
+      break;
+    }
     const node = walker.currentNode;
-    if (node.nodeType !== Node.TEXT_NODE) { parts.push("\n"); continue; }
-    if (!node.data.trim()) { if (parts.length) parts.push(" "); continue; }
+    if (node.nodeType !== Node.TEXT_NODE) {
+      parts.push("\n");
+      continue;
+    }
+    if (!node.data.trim()) {
+      if (parts.length) parts.push(" ");
+      continue;
+    }
     const el = node.parentElement;
     if (!el || !visible(el)) continue;
     const block = el.closest("pre, blockquote, li") ||
@@ -87,10 +106,13 @@ function extractArticle() {
     const raw = node.data.slice(0, 50000 - buffered);
     parts.push(raw);
     buffered += raw.length;
-    if (buffered >= 50000) { flush(); truncated = true; }
+    if (buffered >= 50000) {
+      flush();
+      truncated = true;
+    }
   }
   if (parts.length) flush();
-  if (length < 80) return null;
+  if (bodyLength < 80) return null;
   title = (title || document.title.trim().slice(0, 256)).replace(/[\uD800-\uDBFF]$/, "");
   return { title, blocks, truncated };
 }
@@ -110,8 +132,10 @@ async function readArticle() {
   });
   if (!reply?.result || reply.frameId !== 0 || reply.documentId !== before.documentId) return null;
   const current = await activeTab();
-  if (current?.id !== tab.id || current.pendingUrl || current.url !== tab.url ||
-      (await frame())?.documentId !== before.documentId) return null;
+  if (
+    current?.id !== tab.id || current.pendingUrl || current.url !== tab.url ||
+    (await frame())?.documentId !== before.documentId
+  ) return null;
   return { host: url.host, ...reply.result };
 }
 

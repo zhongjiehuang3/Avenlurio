@@ -10,24 +10,40 @@ For development, start with the [local checks](#local-checks). The [installation
 
 ## Using a workspace
 
-Enter the shared password and select a server or leave **Automatic** selected. Enter a URL or search term and choose **Open**, or choose a site from **Quick links**. The site runs in Chrome on the selected server. Click, scroll and type in the remote display.
+Enter the shared password and select a server or leave **Automatic** selected. Enter a URL or search term and choose **Go**, or choose a site from **Quick links**. The site runs in Chrome on the selected server. Click, scroll and type in the remote display.
 
-- Each server has one shared workspace. Only one device can control it at a time. To continue on another device, disconnect the first device and sign in on the same server. An available workspace may still contain tabs and signed-in accounts.
-- The server menu lists Servers 1, 2 and 4 and **Automatic**. Switching reloads the page. Each workspace retains its own tabs and accounts. If the selected workspace is busy, wait for its controller to disconnect.
-- The server menu shows display round-trip time, including network and queuing delays. The website may need additional time to respond. A slow connection activates low-bandwidth mode until the next connection.
-- New sessions start with an empty tab. The restore control shows the number of open tabs and brings back a minimised window. Opening a URL also restores it.
-- In a loaded article, choose **Read** (under **Tools** on phones). Adjust the text size or switch to dark paper. **Back** or `Esc` restores the remote page at its original position. This pauses display updates and audio while keeping the workspace connected. The microphone switches off and needs a new click to resume.
+### Connecting and switching servers
+
+- Servers 1, 2 and 4 each have one shared workspace. Only one device can control a workspace at a time. A workspace marked **Available** may still contain tabs and signed-in accounts.
+- **Reconnect** retries the current session after an interruption. Closing the page releases control. The same browser can resume the session while its cookie remains valid.
+- To continue on another device, disconnect the first device and sign in on the same server. If the workspace is in use, wait for the other device to disconnect.
+- To switch, open the server menu and choose a server or **Automatic**. The page reloads. Each server keeps its own tabs and accounts.
+- The server menu shows display round-trip time, including network and queuing delays. The website may need additional time to respond. On Servers 1 and 2, a slow connection activates low-bandwidth mode until the next connection.
+
+### Browsing and audio
+
+- A new workspace starts with an empty tab. **Restore window** shows the number of open tabs and brings back a minimised window. Opening a URL also restores it.
+- In a loaded article, choose **Read** (under **Tools** on phones). Reading pauses display updates and audio and turns off the microphone. The workspace stays connected. Adjust the text size or switch to dark paper. **Back** or `Esc` restores the remote page at its original position. Enable the microphone again if needed.
 - Reading mode uses a snapshot of visible text. It omits media, links as actions, form controls and embedded frames. Very long pages show a partial article notice. Return to the browser for the rest, for interactive sites or to refresh a changing article.
 - **Video mode** sends a lower-resolution H.264 stream on compatible browsers. Exit video before selecting **Read**. If decoding stalls, Ave returns to standard browsing.
 - Focus a remote field, then use **Type text** with the keyboard and input methods on your device.
 - Interacting with a page starts remote audio. Control sound from the toolbar. If YouTube requests verification, sign in on the YouTube page. On phones, the entire window fits the screen and the tools menu groups typing, sound and data management.
-- Grant microphone access in your local browser and, when asked, on the remote site. Disconnecting or switching servers turns the microphone off.
+- Grant microphone access in your local browser and, when asked, on the remote site. A temporary loss of the display connection pauses the microphone. It can resume on reconnection. Switching servers or signing out turns it off.
 - For speakerphone calls, Ave asks the local browser to cancel speaker echo. Support depends on the device and browser. During playback, open the server selector to check how much audio is ready to play and how often playback has stalled on this connection. The buffer value only measures sound already queued in the browser.
 - With the microphone on, the same panel shows the time from sending an audio packet to receiving Ave’s acknowledgement, the local send queue and the duration discarded locally since connecting. The round trip excludes transcription and reply generation. You can speak while audio plays. The remote site decides when to interrupt a reply.
+
+### Files and workspace data
+
 - In **Files & data**, choose or drop files into **Server storage**. Each host has a separate 2 GB (2,147,483,648 byte) allowance. A single file can use all remaining space. Files can have any extension or none. Use the remote website’s upload button, select saved files or add new ones and choose **Attach**. The site may apply its own limits.
-- Files stay in /var/local/avenlurio-browser-1/Uploads/ through disconnection, sign-out, a restart, a server switch or clearing the browser workspace. Ave removes incomplete transfers. Anyone signed in and controlling that server can access its saved files. Use **Delete** or **Delete all** to free space. Copies sent to a website remain with that site.
+- Files stay in `/var/local/avenlurio-browser-1/Uploads/` through disconnection, sign-out, a restart, a server switch or clearing the browser workspace. Ave removes incomplete transfers. Anyone signed in and controlling that server can access its saved files. Use **Delete** or **Delete all** to free space. Copies sent to a website remain with that site.
 - **Files & data** lets you view, reopen or delete history entries and save or delete downloads. Each workspace holds up to four downloads of 32 MiB each. The next person on that server can see retained history and downloads.
-- Clearing the browser workspace deletes history, downloads, tabs, website sessions and caches on the selected server, then signs you out. Signing out alone leaves the workspace intact. Closing the page releases control and a valid cookie lets the same browser reconnect.
+
+| Action | Effect on the selected server |
+| --- | --- |
+| **Clear downloads** | Removes the workspace’s saved downloads. |
+| **Clear history** | Removes entries from Ave’s browsing history. |
+| **Sign out** | Ends this device’s session and leaves the workspace intact. |
+| **Clear browser workspace** | After confirmation, Ave deletes history, downloads, tabs, website sessions and caches, then signs you out. Files in **Server storage** remain. |
 
 ## How it works
 
@@ -69,20 +85,28 @@ python3 -m pip install -r web/requirements.txt
 
 ### Gateway, viewer and native host
 
-From the same shell, run the Python and Node.js suites and check the native host syntax.
+Run these checks from the repository root with the virtual environment active. The suites use temporary directories, loopback connections and simulated browser APIs. They run without a remote desktop or a live Chrome session.
 
 ```sh
-cd web
-python3 -m unittest discover -s tests
-node --test tests/*.mjs tests/*.cjs
-gcc -Wall -Wextra -pthread -fsyntax-only chrome_host.c
+(
+  cd web
+  python3 -m unittest discover -s tests
+  node --test tests/*.mjs tests/*.cjs
+  gcc -Wall -Wextra -pthread -fsyntax-only chrome_host.c
+)
 ```
 
-These checks exercise the gateway, workspace and browser logic. A full remote desktop also needs the system services described below.
+The Python suite covers [automatic placement](web/tests/test_load_choice.py) and [server availability](web/tests/test_availability.py). The [channel tests](web/tests/test_routes.mjs) simulate direct connections, fallback and late replies.
 
 ### File chooser
 
-Run `PYTHONPATH=. xvfb-run -a dbus-run-session -- python3 tests/chooser_smoke.py` from `web` with Chromium and xdotool installed. This starts a temporary profile and sends a small JavaScript file only to a loopback page. On upgrade install the updated requirements (including `dbus-next`), the worker and managed policy together. Restart the browser slot when idle. Repeat this check with `CHROME` set to the managed binary before changing Chrome versions.
+The separate [file chooser check](web/tests/chooser_smoke.py) needs Chromium, `xvfb-run`, `dbus-run-session`, `xdotool` and `/usr/bin/prlimit` on Linux. Run it from `web/` with the same virtual environment active.
+
+```sh
+PYTHONPATH=. xvfb-run -a dbus-run-session -- python3 tests/chooser_smoke.py
+```
+
+The check starts a temporary browser profile and sends a sample JavaScript file only to a loopback page. On upgrade install the updated requirements (including `dbus-next`), the worker and managed policy together. Restart the browser slot when idle. Repeat this check with `CHROME` set to the managed binary before changing Chrome versions.
 
 ## Installation and maintenance
 
@@ -90,11 +114,11 @@ Run [`web/install.sh`](web/install.sh) from the repository root. Use `uk` for Lo
 
 1. Install dependencies and bundle the viewer with `sudo bash web/install.sh uk deps`. Install the app and systemd units with `sudo bash web/install.sh uk app`. Install Chrome and the extension with `sudo bash web/install.sh uk chrome`. The `viewer` step rebuilds just the client.
 2. Generate the shared authentication configuration interactively with `python3 web/auth.py`. Feed the same configuration to `sudo bash web/install.sh uk auth` and the equivalent `de auth` through standard input. Protect any temporary file with mode `0600` and remove it after distribution. It contains a scrypt verifier and node authentication keys.
-3. Run `sudo bash web/install.sh uk http` and the equivalent `de http`. Obtain a certificate on each host.
+3. Run `sudo bash web/install.sh uk http` and the equivalent `de http`. Obtain a certificate on each host. Replace `ave.example.com` with the configured site hostname.
 
    ```sh
    sudo certbot certonly --webroot --webroot-path /var/lib/avenlurio-web-acme \
-     --non-interactive -d avenlurio.zhongjiehuang.com
+     --non-interactive -d ave.example.com
    ```
 
 4. Install the TLS virtual host and renewal hook with `sudo bash web/install.sh uk https`. Start the service with `sudo systemctl enable --now avenlurio-web.service`. Repeat for Frankfurt with its node code.

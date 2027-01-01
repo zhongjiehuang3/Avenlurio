@@ -17,6 +17,7 @@ class LoadChoiceTests(unittest.IsolatedAsyncioTestCase):
 
     def test_choose(self):
         self.assertEqual(self.choose(21, 50), "de")
+        # Below 85, Frankfurt can be up to five points above London.
         self.assertEqual(self.choose(44, 40), "de")
         self.assertEqual(self.choose(62, 40), "uk")
         self.assertEqual(self.choose(100, 56), "uk")
@@ -30,11 +31,18 @@ class LoadChoiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(app.automatic_server("de", path), "de")
 
     async def test_overflow(self):
-        for first in (409, 503):
+        for primary_status in (409, 503):
             gateway = app.Gateway.__new__(app.Gateway)
-            gateway.node, gateway.peer, gateway.next_node = "uk", "de", "uk"
-            gateway.start_on = AsyncMock(side_effect=[(first, {}), (200, {"node": "uk"})])
+            gateway.node = "uk"
+            gateway.peer = "de"
+            gateway.next_node = "uk"
+            gateway.start_on = AsyncMock(
+                side_effect=[(primary_status, {}), (200, {"node": "uk"})]
+            )
+
             with patch("app.automatic_server", return_value="de"):
                 result = await gateway.coordinate("a" * 32)
+
             self.assertEqual(result, (200, {"node": "uk"}))
-            self.assertEqual([c.args[0] for c in gateway.start_on.await_args_list], ["de", "uk"])
+            attempted_nodes = [call.args[0] for call in gateway.start_on.await_args_list]
+            self.assertEqual(attempted_nodes, ["de", "uk"])

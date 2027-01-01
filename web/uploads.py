@@ -89,7 +89,11 @@ class Uploads:
                 info = path.lstat()
                 if stat.S_ISREG(info.st_mode):
                     self.used += info.st_size
-                    if len(entries) == 1 and info.st_nlink == 1 and valid_name(path.name):
+                    if (
+                        len(entries) == 1
+                        and info.st_nlink == 1
+                        and valid_name(path.name)
+                    ):
                         self._register(folder.name, path.name, info)
 
     def _register(self, key, name, info):
@@ -106,7 +110,11 @@ class Uploads:
 
     def _path(self, key):
         folder = self.directory / key
-        if folder.is_symlink() or self.directory.is_symlink() or self.directory.parent.is_symlink():
+        if (
+            folder.is_symlink()
+            or self.directory.is_symlink()
+            or self.directory.parent.is_symlink()
+        ):
             raise OSError("Unsafe object directory")
         return folder / self.files[key]["name"]
 
@@ -140,11 +148,13 @@ class Uploads:
             raise web.HTTPConflict()
         if key is not None and (not isinstance(key, str) or key not in self.files):
             raise web.HTTPNotFound()
-        for item in list(self.files) if key is None else [key]:
-            path = self._path(item)
+        # Snapshot the IDs before removing entries from the index.
+        selected_ids = list(self.files) if key is None else [key]
+        for upload_id in selected_ids:
+            path = self._path(upload_id)
             path.unlink(missing_ok=True)
-            self.used -= self.files.pop(item)["size"]
-            del self.identities[item]
+            self.used -= self.files.pop(upload_id)["size"]
+            del self.identities[upload_id]
             with contextlib.suppress(FileNotFoundError):
                 path.parent.rmdir()
 
@@ -198,9 +208,9 @@ class Uploads:
         if size > shutil.disk_usage(self.directory).free:
             await ws.send_bytes(b"disk")
             return
-        label = self._unique_name(name)
-        key = secrets.token_hex(16)
-        partial = self.directory / (".upload-" + key)
+        stored_name = self._unique_name(name)
+        upload_id = secrets.token_hex(16)
+        partial = self.directory / (".upload-" + upload_id)
         with partial.open("xb", buffering=0) as out:
             self.pending = partial
             remaining = size
@@ -221,14 +231,14 @@ class Uploads:
             if info.st_size != size:
                 raise OSError("Incomplete upload")
         # Deleting and replacing a namesake must never revive an old browser file URL.
-        folder = self.directory / key
+        folder = self.directory / upload_id
         folder.mkdir(mode=0o700)
         try:
-            partial.rename(folder / label)
+            partial.rename(folder / stored_name)
         except OSError:
             folder.rmdir()
             raise
         self.pending = None
-        self._register(key, label, info)
+        self._register(upload_id, stored_name, info)
         self.used += size
         await ws.send_bytes(b"done")

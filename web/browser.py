@@ -365,11 +365,9 @@ class Desktop:
 
     async def current_page_url(self):
         url = await self.chrome.command("current-page")
-        return (
-            url
-            if isinstance(url, str) and http_url(url) and len(url.encode()) <= PAGE_URL_LIMIT
-            else None
-        )
+        if isinstance(url, str) and http_url(url) and len(url.encode()) <= PAGE_URL_LIMIT:
+            return url
+        return None
 
     async def restore_window(self):
         return await self.chrome.command("restore-window") is True
@@ -942,7 +940,12 @@ class Slot:
         if not self.has_saved_workspace(sid):
             raise web.HTTPNotFound()
         state = self.summary_state()
-        if state != "idle" or self.desktop is not desktop or desktop.idle_since != idle_since:
+        # A viewer can connect and leave while Chrome is returning the URL.
+        if (
+            state != "idle"
+            or self.desktop is not desktop
+            or desktop.idle_since != idle_since
+        ):
             return web.json_response({"state": state if state != "idle" else "busy"})
         # Query strings and fragments can contain account or login tokens.
         if url:
